@@ -1,6 +1,7 @@
 # go-jpeg-turbo
 
 [![CI](https://github.com/lEx0/go-jpeg-turbo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lEx0/go-jpeg-turbo/actions/workflows/ci.yml?query=branch%3Amain)
+[![Coverage](https://raw.githubusercontent.com/lEx0/go-jpeg-turbo/badges/.badges/main/coverage.svg)](https://lex0.github.io/go-jpeg-turbo/)
 [![Go Reference](https://pkg.go.dev/badge/github.com/lEx0/go-jpeg-turbo/jpeg.svg)](https://pkg.go.dev/github.com/lEx0/go-jpeg-turbo/jpeg)
 [![Latest tag](https://img.shields.io/github/v/tag/lEx0/go-jpeg-turbo?sort=semver)](https://github.com/lEx0/go-jpeg-turbo/tags)
 [![Go version](https://img.shields.io/github/go-mod/go-version/lEx0/go-jpeg-turbo)](go.mod)
@@ -848,7 +849,11 @@ go test -short ./...    # fewer inputs in the sweeps: about 15 s on the M5 Pro
 `-short` keeps every kernel at every level but runs fewer inputs through the
 comparisons. With it the tests cover 98.2% of the module's statements on the
 M5 Pro (`go test -short -coverpkg=./...`; Go's coverage does not see inside
-the assembly). The tests check:
+the assembly). CI runs the same command on Linux amd64, where a different
+set of files is built, so its total is not exactly this one; it fails when
+that total drops below 95%, and the report for main is at
+[lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/). The
+tests check:
 
 - **The decoder against `image/jpeg`:** every file must give a `DeepEqual`
   image or the same error through several reader kinds (`bytes.Reader`,
@@ -929,9 +934,15 @@ result stands in for kernels that the run's CPU did not execute.
   assembly is what its generators write, runs the three examples and the
   benchmark module's `TestSameAsStd` (`-short`), then the tests and the
   `-tags purego` tests: in full on Linux, with `-short` on macOS (the same
-  kernels on fewer inputs). The Linux amd64 leg with the stable Go
-  also measures coverage and writes the total, a per-package table and the
-  per-function list to the job summary.
+  kernels on fewer inputs).
+- **coverage:** `go test -short -coverpkg=./...` on Linux amd64 with the
+  latest stable Go, checked by
+  [go-test-coverage](https://github.com/vladopajic/go-test-coverage): the
+  job fails when the total drops below 95%, and writes a per-package table
+  and the per-function list to the job summary. Runs on main refresh the
+  Coverage badge at the top and publish the HTML report of
+  `go tool cover -html` at
+  [lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/).
 - **SIMD levels:** `make levels` on `ubuntu-latest`, the `jpeg` tests once
   per level the runner's CPU supports.
 - **race:** `go test -race -short`, default and `-tags purego` (the race

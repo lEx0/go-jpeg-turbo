@@ -56,7 +56,9 @@ vet-ports:
 	done
 
 # Coverage of the whole module: code that any package's tests run counts.
-# Browse it with go tool cover -html=coverage.txt.
+# CI measures it the same way for the README's badge, but with -short
+# (see the coverage job in .github/workflows/ci.yml). Browse it with
+# go tool cover -html=coverage.txt.
 cover:
 	$(GO) test -timeout $(TIMEOUT) -coverpkg=./... -coverprofile=coverage.txt ./...
 	$(GO) tool cover -func=coverage.txt | tail -1

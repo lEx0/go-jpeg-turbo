@@ -1,6 +1,7 @@
 name: CI
 
-# Pushes run CI on main only; other branches run it through their pull
+# Pushes run CI on main only (which also refreshes the README's coverage
+# badge and the coverage report); other branches run it through their pull
 # request (a branch with an open pull request would otherwise get two
 # identical runs), or by hand from the Actions tab.
 on:
@@ -9,7 +10,8 @@ on:
   pull_request:
   workflow_dispatch:
 
-# The jobs only read the repository.
+# The jobs only read the repository (coverage, below, also commits the
+# coverage badge, and pages publishes the coverage report).
 permissions:
   contents: read
 
@@ -60,6 +62,13 @@ defaults:
 # runners' CPUs differ from run to run. go test's own -timeout (10
 # minutes by default) is set below each job's, so that a hung test fails
 # with its goroutine dump instead of the job being cancelled.
+#
+# The coverage job came later and has not been timed on its own. Its
+# go test step used to be a step of the stable ubuntu-latest test leg
+# (the 9.5 minutes above include it), where it took 37 to 53 s in the
+# first five runs, on four different CPUs, with that job's build cache.
+# On its own the job has no cache and also builds the standard library,
+# so its timeout leaves more room than three times that.
 
 jobs:
   test:
@@ -93,10 +102,6 @@ jobs:
           # it runs -short, every kernel at every level on fewer inputs.
           - os: macos-latest
             testflags: -short
-          # Coverage for the job summary and Codecov, from one leg.
-          - os: ubuntu-latest
-            go: stable
-            coverage: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     # testflags reaches the test steps through the environment, not as
@@ -115,8 +120,8 @@ jobs:
       # job, and saves it only when no entry has that key yet: the first
       # job to finish on a runner image saves it for every job there.
       # Only this job saves and restores it, so that the entry holds the
-      # builds of these steps and not those of the race, levels or ports
-      # job (cache: false there).
+      # builds of these steps and not those of the race, levels, ports or
+      # coverage job (cache: false there).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
@@ -186,17 +191,6 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # split into flags
           go test $TESTFLAGS -timeout 30m ./...
-      # -coverpkg counts the code that other packages' tests run too
-      # (internal/imageutil has no tests of its own). -short, after the
-      # full run above: on amd64 the exhaustive tests of level go run the
-      # instrumented portable kernels on every thread, and the updates of
-      # the shared coverage counters made internal/ycc about 5 times
-      # slower in full (79 s to 380 s as amd64 under Rosetta, GOMAXPROCS=4;
-      # on arm64 the kernels are NEON assembly, which is not instrumented).
-      # -short covers nearly the same statements (98.05% against 98.12%).
-      - name: Test with coverage
-        if: matrix.coverage
-        run: go test -short -timeout 30m -coverpkg=./... -coverprofile=coverage.txt ./...
       # The assembly kernels are compared with the portable Go code they
       # replace by the tests above; this runs the whole suite on the
       # portable code as well (what other architectures use).
@@ -204,31 +198,117 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # split into flags
           go test $TESTFLAGS -timeout 30m -tags purego ./...
+
+  coverage:
+    # Coverage of the whole module on linux/amd64, at the SIMD level of
+    # the runner's CPU: the job fails when the total drops below the
+    # floor, and runs on main refresh the README's badge, which is kept on
+    # the badges branch (an orphan branch, so that the badge commits stay
+    # out of main's history), and the HTML report the badge links to
+    # (published by the pages job). It is a job of its own so that only it
+    # gets a write token.
+    name: coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Pull requests from forks get a read-only token regardless.
+    permissions:
+      contents: write # to commit the badge
+    # On main, one coverage job at a time, in the order of the pushes, so
+    # that the newest commit is the last to write the badge and, through
+    # the pages job, the report. Running side by side, an older run could
+    # finish last and publish its numbers, and two writes of a changed
+    # badge would race (go-test-coverage reads the file, then updates it
+    # with the version it read; the second write is refused). The cost is
+    # the one the workflow's concurrency comment at the top avoids for the
+    # tests: of three quick pushes, the middle one's waiting coverage job
+    # is cancelled, so that commit gets no coverage result (its tests
+    # still run). Pull requests and runs by hand get a group per run.
+    concurrency:
+      group: ${{ github.workflow }}-coverage-${{ github.ref == 'refs/heads/main' && github.ref || github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tests run in this job: keep its token out of .git/config
+          # (the badge is committed through the GitHub API).
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false # see the test job
+      # Which Go code the dispatch runs, and so which statements are
+      # covered, depends on the level.
+      - name: Log the detected x86 SIMD level
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          go test -v -run TestLevelsConsistent ./internal/cpuinfo
+      # -coverpkg counts the code that other packages' tests run too
+      # (internal/imageutil has no tests of its own). -short, while the
+      # test job's Linux legs run the tests in full: on amd64 the
+      # exhaustive tests of level go run the instrumented portable kernels
+      # on every thread, and the updates of the shared coverage counters
+      # made internal/ycc about 5 times slower in full (79 s to 380 s as
+      # amd64 under Rosetta, GOMAXPROCS=4; on arm64 the kernels are NEON
+      # assembly, which is not instrumented). -short covers nearly the
+      # same statements (98.05% against 98.12%).
+      - name: Test with coverage
+        run: go test -short -timeout 10m -coverpkg=./... -coverprofile=coverage.txt ./...
+      # The action's source variant: the default one runs a Docker image
+      # from ghcr.io that is named by tag, not by digest, and on main that
+      # image gets the write token. This one builds the tool with go run,
+      # at the version its action.yml names, from the module proxy and
+      # checked against sum.golang.org, so the commit pin covers the code
+      # the token reaches. It needs Go installed (setup-go above). Leave
+      # its version input alone, so that a new pin moves the tool too.
+      - name: Check the coverage floor, update the badge
+        uses: vladopajic/go-test-coverage/action/source@ea9375dbb658d88563d407afcf2a02463c81edea # v2.23.1
+        with:
+          profile: coverage.txt
+          threshold-total: 95
+          # Statements and covered statements per file ("file;all;covered"),
+          # for the summary below.
+          breakdown-file-name: coverage-breakdown.txt
+          # The badge is committed on main only; without a token it is not.
+          git-token: ${{ github.ref == 'refs/heads/main' && secrets.GITHUB_TOKEN || '' }}
+          # The branch must exist before the first run on main
+          # (go-test-coverage writes the badge file but does not create
+          # the branch).
+          git-branch: badges
+      # A table per package and go tool cover's list per function, in the
+      # run's summary; also when the floor is missed. The table is built
+      # from go-test-coverage's counts, so its total is the badge's. The
+      # list counts the raw profile, which also has the statements of
+      # function literals outside functions (go-test-coverage leaves those
+      # out), so its total can differ from the badge's in the last digit.
       - name: Coverage summary
-        if: matrix.coverage
+        if: ${{ !cancelled() && hashFiles('coverage-breakdown.txt') != '' }}
         continue-on-error: true
         run: |
           {
-            echo "### Coverage: $(go tool cover -func=coverage.txt | tail -1 | awk '{print $NF}') of statements"
+            echo "### Coverage"
             echo
             echo "Linux amd64 at the runner's SIMD level, every package's tests"
             echo "(-short) counting for the whole module (-coverpkg=./...). Go"
             echo "coverage does not see inside the assembly kernels."
             echo
-            echo "| Package | Statements | Covered |"
-            echo "|---|---:|---:|"
-            # A block appears once per test binary: count it once, as
-            # covered if any of them ran it.
-            awk -F'[: ]' -v mod="$(go list -m)/" 'NR > 1 {
-                b = $1 ":" $2; n[b] = $3; if ($4 > 0) hit[b] = 1
-              }
+            awk -F';' '
+              { p = $1; if (!sub(/\/[^\/]*$/, "", p)) p = "."
+                all[p] += $2; cov[p] += $3; total += $2; covered += $3 }
               END {
-                for (b in n) {
-                  p = b; sub(/\/[^\/]*:.*$/, "", p); sub(mod, "", p)
-                  all[p] += n[b]; if (b in hit) cov[p] += n[b]
+                n = 0; for (p in all) keys[++n] = p
+                for (i = 2; i <= n; i++) {
+                  k = keys[i]
+                  for (j = i - 1; j > 0 && keys[j] > k; j--) keys[j + 1] = keys[j]
+                  keys[j + 1] = k
                 }
-                for (p in all) printf "| %s | %d | %.1f%% |\n", p, all[p], 100 * cov[p] / all[p]
-              }' coverage.txt | sort
+                print "| Package | Coverage | Statements |"
+                print "|---|---:|---:|"
+                for (i = 1; i <= n; i++) {
+                  p = keys[i]
+                  printf "| %s | %.1f%% | %d / %d |\n", p, 100 * cov[p] / all[p], cov[p], all[p]
+                }
+                printf "| **Total** | **%.1f%%** | %d / %d |\n", 100 * covered / total, covered, total
+              }' coverage-breakdown.txt
             echo
             echo "<details><summary>Per function</summary>"
             echo
@@ -238,6 +318,18 @@ jobs:
             echo
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
+      # The report the badge links to: go tool cover's HTML, the source of
+      # every file with its covered and uncovered statements. It is built
+      # and uploaded on pull requests too, to check it; only main's is
+      # published (the pages job).
+      - name: Coverage report for GitHub Pages
+        run: |
+          mkdir _site
+          go tool cover -html=coverage.txt -o _site/index.html
+          sed -i 's|<title>[^<]*</title>|<title>go-jpeg-turbo test coverage</title>|' _site/index.html
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
       # The upload runs only with a CODECOV_TOKEN secret: main is a
       # protected branch, for which Codecov refuses tokenless uploads, and
       # pull requests from forks get no secrets. A step's if cannot read
@@ -246,7 +338,6 @@ jobs:
       # pull request's code.
       - name: Check for a Codecov token
         id: codecov
-        if: matrix.coverage
         env:
           TOKEN: ${{ secrets.CODECOV_TOKEN }}
         run: echo "has=${TOKEN:+1}" >> "$GITHUB_OUTPUT"
@@ -259,6 +350,34 @@ jobs:
           files: coverage.txt
           disable_search: true
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  pages:
+    # Publishes main's coverage report (built by the coverage job) at
+    # https://lex0.github.io/go-jpeg-turbo/, where the badge links.
+    name: pages
+    if: github.ref == 'refs/heads/main'
+    needs: coverage
+    runs-on: ubuntu-latest
+    # deploy-pages needs Pages enabled with GitHub Actions as its source;
+    # it gives up on a deployment after 10 minutes (its timeout input).
+    timeout-minutes: 15
+    permissions:
+      pages: write # to deploy to GitHub Pages
+      id-token: write # to prove to Pages where the deployment comes from
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # One deployment at a time, and none is cancelled once it runs.
+    # GitHub keeps one more waiting, and a newer one replaces it. Main's
+    # coverage jobs run one at a time in push order (see the coverage
+    # job), so the pages jobs queue in that order too: the last
+    # deployment is the newest commit's whose coverage job passed.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   levels:
     # go test ./jpeg once per JPEG_TURBO_LEVEL the runner supports (make
