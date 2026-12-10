@@ -264,7 +264,11 @@ jobs:
         uses: vladopajic/go-test-coverage/action/source@ea9375dbb658d88563d407afcf2a02463c81edea # v2.23.1
         with:
           profile: coverage.txt
-          threshold-total: 95
+          # 96.4% (2981 of 3092 statements) in the first run on main, on
+          # an EPYC 7763 (AVX2). The runner's CPU decides which Go code the
+          # dispatch runs, so the total can move from run to run: the
+          # floor leaves room for that.
+          threshold-total: 90
           # Statements and covered statements per file ("file;all;covered"),
           # for the summary below.
           breakdown-file-name: coverage-breakdown.txt

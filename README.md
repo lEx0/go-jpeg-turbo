@@ -850,8 +850,9 @@ go test -short ./...    # fewer inputs in the sweeps: about 15 s on the M5 Pro
 comparisons. With it the tests cover 98.2% of the module's statements on the
 M5 Pro (`go test -short -coverpkg=./...`; Go's coverage does not see inside
 the assembly). CI runs the same command on Linux amd64, where a different
-set of files is built, so its total is not exactly this one; it fails when
-that total drops below 95%, and the report for main is at
+set of files is built (3092 statements against 7012 here), so its total
+differs: 96.4% in its first run on main. It fails when that total drops
+below 90%, and the report for main is at
 [lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/). The
 tests check:
 
@@ -938,7 +939,7 @@ result stands in for kernels that the run's CPU did not execute.
 - **coverage:** `go test -short -coverpkg=./...` on Linux amd64 with the
   latest stable Go, checked by
   [go-test-coverage](https://github.com/vladopajic/go-test-coverage): the
-  job fails when the total drops below 95%, and writes a per-package table
+  job fails when the total drops below 90%, and writes a per-package table
   and the per-function list to the job summary. Runs on main refresh the
   Coverage badge at the top and publish the HTML report of
   `go tool cover -html` at
