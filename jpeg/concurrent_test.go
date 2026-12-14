@@ -45,7 +45,8 @@ import (
 	"testing"
 )
 
-// ccDec is a decoder input with image/jpeg's results.
+// ccDec is a decoder input with image/jpeg's results (or Decode's, where
+// scanFixTolerated explains the difference).
 type ccDec struct {
 	name string
 	data []byte
@@ -67,7 +68,14 @@ type ccEnc struct {
 func ccInputs(t *testing.T) ([]ccDec, []ccEnc) {
 	var decs []ccDec
 	add := func(name string, data []byte) {
-		decs = append(decs, ccDec{name, data, decodeStd(bytes.NewReader(data)), configStd(bytes.NewReader(data))})
+		want := decodeStd(bytes.NewReader(data))
+		mk := func() io.Reader { return bytes.NewReader(data) }
+		if got := decodeOurs(mk()); diffDecode(got, want) != "" && sfTolerated(data, got, want, mk) {
+			// Every goroutine must give the result of one call (never a
+			// panic: sfTolerated does not allow one).
+			want = got
+		}
+		decs = append(decs, ccDec{name, data, want, configStd(bytes.NewReader(data))})
 	}
 	for i, f := range corpusFiles(t) {
 		if i%13 == 0 {

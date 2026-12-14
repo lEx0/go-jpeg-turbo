@@ -37,7 +37,8 @@ tag](#assembly-and-the-purego-tag)).
   including the plane padding past the image edge; `Encode` writes the same
   bytes; errors and panics have the same values in the same cases;
   `DecodeConfig` returns the same configs; the reader sees the same `Read`
-  calls (see [Compatibility](#compatibility)).
+  calls (see [Compatibility](#compatibility); the decoder has the fix for
+  CVE-2026-142766, due in Go 1.27.6, with any Go release).
 - **The same inputs:** baseline and progressive JPEG, restart intervals,
   every subsampling `image/jpeg` accepts, grayscale, RGB, CMYK and YCCK.
   Files that `image/jpeg` rejects are rejected with the same error.
@@ -293,8 +294,10 @@ packages and prints `same image: true` and `same bytes: true`.
 
 ## Compatibility
 
-The target is `image/jpeg` of Go 1.27, and the [tests](#tests) compare with
-it.
+The target is `image/jpeg` of Go 1.27, with the fix for CVE-2026-142766 due
+in Go 1.27.6 (see [Go releases without the scan
+fix](#go-releases-without-the-scan-fix)), and the [tests](#tests) compare
+with it.
 
 #### What is the same
 
@@ -370,6 +373,36 @@ None of these changes the decoded pixels or the encoded bytes, as long as
   is the encoder's buffer and is only valid during the call. Here it is
   pooled and reused by later `Encode` calls, so a writer must not keep it
   (the `io.Writer` contract says so anyway).
+
+#### Go releases without the scan fix
+
+Go 1.27.6 is due to fix a denial of service in `image/jpeg`
+(CVE-2026-142766, [golang.org/issue/83603](https://go.dev/issue/83603)): a
+small progressive file of many scans, each one an EOB run over the whole
+image, makes the decoder read the whole image once per scan (10000 such
+scans of a 4096x4096 image take about 29 s on an M5 Pro). With the fix,
+`image/jpeg` rejects a file of more than 100 scans (`unsupported JPEG
+feature: too many scans`), a successive approximation value above 13 (`bad
+successive approximation values`), and a scan that sends a coefficient
+again or refines it out of order (`inconsistent progressive scan`, or
+`duplicate component scan` in a sequential file); and an EOB run no longer
+carries over from one scan to the next.
+
+This package has the fix whatever the Go release that builds it, so with Go
+1.27.0 to 1.27.5 it rejects some malformed progressive or multi-scan files
+that that release's `image/jpeg` accepts, and a progressive file whose EOB
+run outlasts its scan can decode to other pixels or fail with another
+error. Files that follow the standard and have at most 100 scans decode the
+same way. `DecodeConfig` is not affected: it stops at the first scan.
+
+The tests compare strictly with an `image/jpeg` that has the fix. With an
+older one, they accept a difference only if the file breaks one of the
+fix's rules and `Decode` returns that rule's error, or if decoding with the
+old carry-over of EOB runs (a switch only the tests set) does carry a run
+over and gives exactly `image/jpeg`'s result. In that second case, which
+`image/jpeg` cannot check, `Decode` must give the same result with its fast
+paths off, and must not panic; the tests that do not depend on the
+toolchain pin the reset of the EOB run down.
 
 #### Supported inputs
 

@@ -121,23 +121,36 @@ type rtResult struct {
 	err   error
 	panic string
 	calls []rtCall
+	kept  bool // rtOursOldEOB: a scan started with a run left over.
 }
 
+// Decoders for rtRun.
+const (
+	rtOurs       = iota
+	rtStd        // image/jpeg.
+	rtOursOldEOB // This package with decKeepEOBRun (see scanFixTolerated).
+)
+
 // rtRun decodes (or decodes the config) from a reader made by mk with this
-// package or image/jpeg, recording the Read calls.
-func rtRun(mk func() io.Reader, ours, config bool) (res rtResult) {
+// package or image/jpeg (who), recording the Read calls.
+func rtRun(mk func() io.Reader, who int, config bool) (res rtResult) {
 	tr := &rtTrace{r: mk()}
+	var old *decoder
 	defer func() {
 		if p := recover(); p != nil {
 			res.panic = fmt.Sprint(p)
 		}
 		res.calls = tr.calls
+		res.kept = old != nil && old.decKeptEOBRun
 	}()
 	switch {
-	case ours && config:
+	case who == rtOurs && config:
 		res.cfg, res.err = DecodeConfig(tr)
-	case ours:
+	case who == rtOurs:
 		res.img, res.err = Decode(tr)
+	case who == rtOursOldEOB:
+		old = &decoder{decKeepEOBRun: true}
+		res.img, res.err = old.decode(tr, false)
 	case config:
 		res.cfg, res.err = std.DecodeConfig(tr)
 	default:
@@ -146,42 +159,57 @@ func rtRun(mk func() io.Reader, ours, config bool) (res rtResult) {
 	return res
 }
 
+// rtDiff describes the difference between two results of rtRun, or
+// returns "" if they are the same: the same panic or error, the same Read
+// calls, and the same config or image.
+func rtDiff(got, want rtResult, config bool) string {
+	if got.panic != want.panic || !sameError(got.err, want.err) {
+		return fmt.Sprintf("panic %q, error %v; want panic %q, error %v", got.panic, got.err, want.panic, want.err)
+	}
+	i := 0
+	for i < len(got.calls) && i < len(want.calls) && got.calls[i] == want.calls[i] {
+		i++
+	}
+	if i < len(got.calls) || i < len(want.calls) {
+		g, w := "none", "none"
+		if i < len(got.calls) {
+			g = fmt.Sprintf("%+v", got.calls[i])
+		}
+		if i < len(want.calls) {
+			w = fmt.Sprintf("%+v", want.calls[i])
+		}
+		return fmt.Sprintf("Read call %d is %s, want %s (%d calls, want %d)", i, g, w, len(got.calls), len(want.calls))
+	}
+	switch {
+	case config && got.cfg != want.cfg:
+		return fmt.Sprintf("%+v, want %+v", got.cfg, want.cfg)
+	case !config && want.err == nil && want.panic == "":
+		return diffImages(got.img, want.img)
+	}
+	return ""
+}
+
 // rtCompare checks that Decode and DecodeConfig make the same Read calls
-// as image/jpeg's on readers made by mk, and return the same result.
-func rtCompare(t *testing.T, name string, mk func() io.Reader) {
+// as image/jpeg's on readers made by mk, which read data, and return the
+// same result.
+func rtCompare(t *testing.T, name string, data []byte, mk func() io.Reader) {
 	t.Helper()
 	for _, config := range []bool{false, true} {
 		what := "Decode"
 		if config {
 			what = "DecodeConfig"
 		}
-		got, want := rtRun(mk, true, config), rtRun(mk, false, config)
-		if got.panic != want.panic || !sameError(got.err, want.err) {
-			t.Errorf("%s: %s: panic %q, error %v; want panic %q, error %v", name, what, got.panic, got.err, want.panic, want.err)
-			continue
-		}
-		i := 0
-		for i < len(got.calls) && i < len(want.calls) && got.calls[i] == want.calls[i] {
-			i++
-		}
-		if i < len(got.calls) || i < len(want.calls) {
-			g, w := "none", "none"
-			if i < len(got.calls) {
-				g = fmt.Sprintf("%+v", got.calls[i])
-			}
-			if i < len(want.calls) {
-				w = fmt.Sprintf("%+v", want.calls[i])
-			}
-			t.Errorf("%s: %s: Read call %d is %s, want %s (%d calls, want %d)", name, what, i, g, w, len(got.calls), len(want.calls))
-			continue
-		}
-		switch {
-		case config && got.cfg != want.cfg:
-			t.Errorf("%s: DecodeConfig: %+v, want %+v", name, got.cfg, want.cfg)
-		case !config && want.err == nil && want.panic == "":
-			if d := diffImages(got.img, want.img); d != "" {
-				t.Errorf("%s: Decode: %s", name, d)
-			}
+		got, want := rtRun(mk, rtOurs, config), rtRun(mk, rtStd, config)
+		if d := rtDiff(got, want, config); d != "" && (config || !scanFixTolerated(data, got.err, got.panic != "", sfRedo{
+			oldEOBRun: func() (error, bool, bool) {
+				old := rtRun(mk, rtOursOldEOB, false)
+				return old.err, old.kept, rtDiff(old, want, false) == ""
+			},
+			exact: func() bool {
+				return rtDiff(sfExactPath(func() rtResult { return rtRun(mk, rtOurs, false) }), got, false) == ""
+			},
+		})) {
+			t.Errorf("%s: %s: %s", name, what, d)
 		}
 	}
 }
@@ -265,25 +293,25 @@ func TestDecReadTraces(t *testing.T) {
 				base := filepath.Base(f)
 				for _, c := range chunks {
 					name := fmt.Sprintf("%s/chunk%d", base, c)
-					rtCompare(t, name, func() io.Reader { return &rtScript{data: data, c: c} })
-					rtCompare(t, name+"/zeroEvery2", func() io.Reader { return &rtScript{data: data, c: c, zeroEvery: 2} })
-					rtCompare(t, name+"/timeout", func() io.Reader { return iotest.TimeoutReader(&rtScript{data: data, c: c}) })
-					rtCompare(t, name+"/dataerr", func() io.Reader { return iotest.DataErrReader(&rtScript{data: data, c: c}) })
-					rtCompare(t, name+"/half", func() io.Reader { return iotest.HalfReader(&rtScript{data: data, c: c}) })
+					rtCompare(t, name, data, func() io.Reader { return &rtScript{data: data, c: c} })
+					rtCompare(t, name+"/zeroEvery2", data, func() io.Reader { return &rtScript{data: data, c: c, zeroEvery: 2} })
+					rtCompare(t, name+"/timeout", data, func() io.Reader { return iotest.TimeoutReader(&rtScript{data: data, c: c}) })
+					rtCompare(t, name+"/dataerr", data, func() io.Reader { return iotest.DataErrReader(&rtScript{data: data, c: c}) })
+					rtCompare(t, name+"/half", data, func() io.Reader { return iotest.HalfReader(&rtScript{data: data, c: c}) })
 				}
 				for _, k := range rtOffsets(len(data), budget, span) {
 					for _, c := range []int{0, 1000} {
 						name := fmt.Sprintf("%s/chunk%d", base, c)
-						rtCompare(t, fmt.Sprintf("%s/errWithData@%d", name, k), func() io.Reader {
+						rtCompare(t, fmt.Sprintf("%s/errWithData@%d", name, k), data, func() io.Reader {
 							return &rtScript{data: data, c: c, k: k, err: errRTScript, sticky: true}
 						})
-						rtCompare(t, fmt.Sprintf("%s/flaky@%d", name, k), func() io.Reader {
+						rtCompare(t, fmt.Sprintf("%s/flaky@%d", name, k), data, func() io.Reader {
 							return &rtScript{data: data, c: c, k: k, err: errRTScript}
 						})
-						rtCompare(t, fmt.Sprintf("%s/eofWithData@%d", name, k), func() io.Reader {
+						rtCompare(t, fmt.Sprintf("%s/eofWithData@%d", name, k), data, func() io.Reader {
 							return &rtScript{data: data, c: c, k: k, err: io.EOF, sticky: true}
 						})
-						rtCompare(t, fmt.Sprintf("%s/zeroBurst@%d", name, k), func() io.Reader {
+						rtCompare(t, fmt.Sprintf("%s/zeroBurst@%d", name, k), data, func() io.Reader {
 							return &rtScript{data: data, c: c, k: k, zeroBurst: 20, err: errRTScript, sticky: true}
 						})
 					}
@@ -313,7 +341,7 @@ func TestDecReadTracesStall(t *testing.T) {
 			if k > len(data) {
 				continue
 			}
-			rtCompare(t, fmt.Sprintf("%s/stall@%d", filepath.Base(f), k), func() io.Reader {
+			rtCompare(t, fmt.Sprintf("%s/stall@%d", filepath.Base(f), k), data, func() io.Reader {
 				return &rtScript{data: data, k: k, zeroBurst: 1000, err: errRTScript, sticky: true}
 			})
 		}
@@ -361,7 +389,7 @@ func TestDecReadTracesCorpus(t *testing.T) {
 					if m.name == "chunk7" && n > 64<<10 {
 						continue
 					}
-					rtCompare(t, filepath.Base(f)+"/"+m.name, m.mk)
+					rtCompare(t, filepath.Base(f)+"/"+m.name, data, m.mk)
 				}
 			}
 		})

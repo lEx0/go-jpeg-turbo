@@ -25,18 +25,22 @@ package jpeg
 // fast path (decode_progressive.go, decScanProg) is the decoder's most
 // intricate code: an undo log for refinements it gives up, per-block
 // non-zero masks that stay valid only while every scan goes through it,
-// and EOB runs that span blocks, scans and restart intervals. The corpus's
+// and EOB runs that span blocks, end at restart markers and (since the
+// fix for golang.org/issue/83603) at the end of their scan. The corpus's
 // progressive files all use cjpeg's default script (Al at most 2, the
 // standard bands), and TestDecBlockProgVsExact works block by block; the
 // generator here covers the scan level: random scan scripts (DC first and
 // refinement scans, interleaved or not, in any component order; AC bands
-// with Al up to 15 and Ah = Al+1 chains), refinements without a first
-// scan, repeated, overlapping and invalid scans, tables (DHT, DQT, DRI)
-// redefined or left undefined between scans, and restart intervals. The
-// entropy-coded data comes from a model of image/jpeg's decoder (the
-// non-zero history of every coefficient, the EOB run), so that most
+// with Al up to 13 and Ah = Al+1 chains), refinements without a first
+// scan, repeated, overlapping and invalid scans (which that fix rejects,
+// see scanfix_test.go), tables (DHT, DQT, DRI) redefined or left undefined
+// between scans, and restart intervals. The entropy-coded data comes from
+// a model of image/jpeg's decoder (the non-zero history of every
+// coefficient, the EOB run, which every scan starts without), so that most
 // streams decode far enough to reach those paths; a few are mutated or
-// truncated. From the verification of the progressive decoder.
+// truncated. Without deliberate invalidity (clean), no EOB run outlasts
+// its scan, so that an image/jpeg without the fix decodes the streams in
+// the same way. From the verification of the progressive decoder.
 
 import (
 	"bytes"
@@ -173,16 +177,19 @@ func pgACFirstSyms(rng *rand.Rand) []byte {
 			s = append(s, byte(r<<4|sz))
 		}
 	}
+	// The EOB runs and ZRL, kept when the table is cut to 250 symbols:
+	// EOB (r = 0) ends a block within its scan.
+	var e []byte
 	for r := 0; r < 15; r++ {
 		if r == 0 || rng.Intn(3) != 0 {
-			s = append(s, byte(r<<4))
+			e = append(e, byte(r<<4))
 		}
 	}
-	s = append(s, 0xf0)
-	if len(s) > 250 {
-		s = s[:250]
+	e = append(e, 0xf0)
+	if len(s)+len(e) > 250 {
+		s = s[:250-len(e)]
 	}
-	return s
+	return append(s, e...)
 }
 
 // pgRefineSyms returns the symbols of an AC refinement table: the runs
@@ -226,16 +233,26 @@ type pgGen struct {
 	nz      [4][]uint64
 	eobRun  int
 	tables  [2][4]*pgTable
+	// left is the number of blocks of the scan from the current one on,
+	// and with capRuns, no EOB run goes past them.
+	left    int
+	capRuns bool
 }
 
 // emitEOB writes an EOB-run symbol of t and its run bits, and returns the
-// run length; it returns false if t has no EOB symbol.
+// run length; it returns false if t has no EOB symbol. With g.capRuns, the
+// run ends within the scan if t allows it (a clean stream's tables do).
 func (g *pgGen) emitEOB(t *pgTable) (run int, ok bool) {
 	var cands []int
 	for r := 0; r < 15; r++ {
-		if t.has(byte(r << 4)) {
+		if t.has(byte(r<<4)) && (!g.capRuns || 1<<r <= g.left) {
 			cands = append(cands, r)
 		}
+	}
+	if len(cands) == 0 && g.capRuns && !g.clean {
+		g.capRuns = false
+		defer func() { g.capRuns = true }()
+		return g.emitEOB(t)
 	}
 	if len(cands) == 0 {
 		return 0, false
@@ -251,6 +268,9 @@ func (g *pgGen) emitEOB(t *pgTable) (run int, ok bool) {
 	run = 1 << r
 	if r > 0 {
 		x := g.rng.Uint32() & (1<<r - 1)
+		if g.capRuns {
+			x %= uint32(min(1<<r, g.left-run+1))
+		}
 		g.w.bits(x, uint(r))
 		run |= int(x)
 	}
@@ -299,6 +319,13 @@ func (g *pgGen) acFirstBlock(t *pgTable, nz *uint64, ss, se int) {
 		}
 		if !found {
 			v = t.vals[g.rng.Intn(len(t.vals))]
+			if v&15 == 0 && v != 0xf0 && g.capRuns {
+				// An EOB run, within the scan.
+				if run, ok := g.emitEOB(t); ok {
+					g.eobRun = run - 1
+					return
+				}
+			}
 		}
 		t.emit(g.w, v)
 		r, s := int(v>>4), int(v&15)
@@ -431,6 +458,21 @@ func (g *pgGen) scanData(sc pgScan, sel [][2]int) {
 		}
 	}
 	se := min(sc.se, 63)
+	// Every scan starts without an EOB run. Those of a clean stream, and
+	// of most scans of the others, end within the scan.
+	g.eobRun = 0
+	g.capRuns = g.clean || g.rng.Intn(3) != 0
+	g.left = 0
+	if len(sc.comps) == 1 {
+		hi, vi := g.comps[sc.comps[0]].h, g.comps[sc.comps[0]].v
+		for by := 0; by < g.myy*vi; by++ {
+			for bx := 0; bx < g.mxx*hi; bx++ {
+				if bx*8 < g.width && by*8 < g.height {
+					g.left++
+				}
+			}
+		}
+	}
 	blockCount, mcu, rst := 0, 0, 0
 	for my := 0; my < g.myy; my++ {
 		for mx := 0; mx < g.mxx; mx++ {
@@ -469,6 +511,7 @@ func (g *pgGen) scanData(sc pgScan, sel [][2]int) {
 							g.corrections(g.nz[ci][k], sc.ss, se+1)
 						}
 					}
+					g.left--
 				}
 			}
 			mcu++
@@ -590,12 +633,17 @@ func pgRandomJPEG(rng *rand.Rand, maxDim int, clean, extreme bool) []byte {
 
 	scans := pgScript(rng, nComp, clean, g.extreme)
 
+	// Random and undefined tables, in some of the streams that are not
+	// clean. No EOB run from an earlier scan covers a scan (since the fix
+	// for golang.org/issue/83603), so their errors stop the decoder
+	// early: in every stream, they would keep it from the deep paths.
+	oddTables := !clean && rng.Intn(4) == 0
 	for si, sc := range scans {
-		// The tables of this scan: defined, redefined, or (unless clean)
-		// now and then left undefined.
+		// The tables of this scan: defined, redefined, or (with
+		// oddTables) now and then left undefined.
 		kindDC := sc.ss == 0 && sc.ah == 0
 		kindRef := sc.ah != 0
-		undefined := rng.Intn(25) == 0 && !clean
+		undefined := rng.Intn(25) == 0 && oddTables
 		var sel [][2]int
 		for range sc.comps {
 			s := [2]int{rng.Intn(4), rng.Intn(4)}
@@ -623,7 +671,7 @@ func pgRandomJPEG(rng *rand.Rand, maxDim int, clean, extreme bool) []byte {
 			case kindDC:
 				if g.tables[0][s[0]] == nil || rng.Intn(3) == 0 {
 					var t *pgTable
-					if rng.Intn(12) == 0 && !clean {
+					if rng.Intn(12) == 0 && oddTables {
 						t = pgTableOf(decRandomTable(rng, dcTable))
 					} else {
 						t = pgMakeTable(rng, pgDCSyms(rng, clean), clean)
@@ -635,7 +683,7 @@ func pgRandomJPEG(rng *rand.Rand, maxDim int, clean, extreme bool) []byte {
 				if g.tables[1][s[1]] == nil || rng.Intn(4) != 0 {
 					var t *pgTable
 					switch {
-					case rng.Intn(14) == 0 && !clean:
+					case rng.Intn(14) == 0 && oddTables:
 						cnt, vals := decRandomTable(rng, acTable)
 						if kindRef && rng.Intn(2) == 0 {
 							for i := range vals {
@@ -670,7 +718,8 @@ func pgRandomJPEG(rng *rand.Rand, maxDim int, clean, extreme bool) []byte {
 		hdr = append(hdr, byte(sc.ss), byte(sc.se), byte(sc.ah<<4|sc.al))
 		w.segment(sosMarker, hdr)
 		valid := sc.ss <= sc.se && sc.se < 64 && !(sc.ss == 0 && sc.se != 0) &&
-			!(sc.ss != 0 && len(sc.comps) != 1) && (sc.ah == 0 || sc.ah == sc.al+1)
+			!(sc.ss != 0 && len(sc.comps) != 1) && (sc.ah == 0 || sc.ah == sc.al+1) &&
+			sc.ah <= 13 && sc.al <= 13
 		if !valid {
 			// The decoder stops at the header; some data anyway.
 			w.bits(rng.Uint32(), 32)
@@ -701,17 +750,29 @@ func pgRandomJPEG(rng *rand.Rand, maxDim int, clean, extreme bool) []byte {
 // sub-bands, some stopping early), DC refinements, all interleaved at
 // random; a component may be left out, and (unless clean) odd scans are
 // inserted: refinements without a first scan, repeated first scans,
-// overlapping bands and invalid parameters.
+// overlapping bands and invalid parameters, and now and then an Al above
+// 13 (Table B.3's limit). Al is at most 13 otherwise.
 func pgScript(rng *rand.Rand, nComp int, clean, extreme bool) []pgScan {
 	var scans []pgScan
 	all := make([]int, nComp)
 	for i := range all {
 		all[i] = i
 	}
-	dcAl := []int{0, 0, 0, 1, 1, 2, 3, 5, 8, 13, 15}[rng.Intn(11)]
-	if extreme && rng.Intn(2) == 0 {
-		dcAl = 13 + rng.Intn(3)
+	// tooBig returns Al = 14 or 15 instead of al, at most once in a
+	// script, and only in some that are not clean.
+	big := !clean && rng.Intn(30) == 0
+	tooBig := func(al int) int {
+		if big && rng.Intn(3) == 0 {
+			big = false
+			return 14 + rng.Intn(2)
+		}
+		return al
 	}
+	dcAl := []int{0, 0, 0, 1, 1, 2, 3, 5, 8, 12, 13}[rng.Intn(11)]
+	if extreme && rng.Intn(2) == 0 {
+		dcAl = 11 + rng.Intn(3)
+	}
+	dcAl = tooBig(dcAl)
 	switch rng.Intn(4) {
 	case 0, 1:
 		scans = append(scans, pgScan{comps: all, al: dcAl})
@@ -751,10 +812,11 @@ func pgScript(rng *rand.Rand, nComp int, clean, extreme bool) []pgScan {
 			if ss > se {
 				continue
 			}
-			al := []int{0, 0, 1, 1, 2, 3, 5, 9, 13, 14, 15}[rng.Intn(11)]
+			al := []int{0, 0, 1, 1, 2, 3, 5, 9, 12, 13, 13}[rng.Intn(11)]
 			if extreme && rng.Intn(2) == 0 {
-				al = 12 + rng.Intn(4)
+				al = 10 + rng.Intn(4)
 			}
+			al = tooBig(al)
 			q := []pgScan{{comps: []int{c}, ss: ss, se: se, al: al}}
 			stop := 0
 			if rng.Intn(4) == 0 {
@@ -820,15 +882,17 @@ func pgScript(rng *rand.Rand, nComp int, clean, extreme bool) []pgScan {
 		}
 		scans = kept
 	}
+	// Most odd scans stop the decoder (since the fix), so they are rarer
+	// than the other invalidities.
 	nOdd := 0
-	if rng.Intn(2) == 0 && !clean {
+	if rng.Intn(4) == 0 && !clean {
 		nOdd = 1 + rng.Intn(4)
 	}
 	for k := 0; k < nOdd; k++ {
 		c := rng.Intn(nComp)
 		ss := 1 + rng.Intn(63)
 		se := ss + rng.Intn(64-ss)
-		al := rng.Intn(15)
+		al := rng.Intn(13)
 		var sc pgScan
 		switch rng.Intn(9) {
 		case 0, 1, 7, 8: // An AC refinement, maybe without a first scan.
@@ -838,7 +902,7 @@ func pgScript(rng *rand.Rand, nComp int, clean, extreme bool) []pgScan {
 		case 4: // A DC refinement.
 			sc = pgScan{comps: rng.Perm(nComp), ah: al + 1, al: al}
 		case 5: // A DC first scan.
-			sc = pgScan{comps: rng.Perm(nComp)[:1+rng.Intn(nComp)], al: rng.Intn(16)}
+			sc = pgScan{comps: rng.Perm(nComp)[:1+rng.Intn(nComp)], al: rng.Intn(14)}
 		case 6: // Invalid parameters.
 			switch rng.Intn(6) {
 			case 0:
@@ -1074,13 +1138,14 @@ func FuzzDecProgGen(f *testing.F) {
 }
 
 // pgNZInvalidStream builds a progressive gray stream for the scan-level
-// path where the fast path's non-zero masks become invalid: an AC first
-// scan whose EOB run outlasts it, an AC refinement scan with an undefined
-// table that the run covers entirely (decoded by the exact path, which
-// does not keep the masks), and then refinement scans that the fast path
-// decodes without masks (nz == nil); withNew adds new coefficients in
-// them.
-func pgNZInvalidStream(withNew bool, w, h int) []byte {
+// path where the fast path's non-zero masks become invalid: AC scans whose
+// third one (the refinement from Al 3 to 2) the exact path decodes, which
+// does not keep the masks, and then refinements that the fast path decodes
+// without masks (nz == nil); withNew adds new coefficients in them. Every
+// EOB run ends within its scan, and every coefficient is refined one bit
+// at a time, as the fix for golang.org/issue/83603 requires. It returns
+// the stream and the end of the third scan's header (pgSlowScanReader).
+func pgNZInvalidStream(withNew bool, w, h int) (data []byte, slowEnd int) {
 	b := &decJPEGBuilder{}
 	b.b = append(b.b, 0xff, soiMarker)
 	q := []byte{0}
@@ -1090,9 +1155,8 @@ func pgNZInvalidStream(withNew bool, w, h int) []byte {
 	b.segment(dqtMarker, q)
 	b.segment(sof2Marker, []byte{8, byte(h >> 8), byte(h), byte(w >> 8), byte(w), 1, 1, 0x11, 0})
 	nb := ((w + 7) / 8) * ((h + 7) / 8)
-	run := 2 * nb
 	r := 0
-	for 1<<(r+1) <= run {
+	for 1<<(r+1) <= nb {
 		r++
 	}
 	dc := pgTableOf([16]byte{1}, []byte{0})
@@ -1103,6 +1167,11 @@ func pgNZInvalidStream(withNew bool, w, h int) []byte {
 	p = append(p, ac0.payload(1, 0)...)
 	p = append(p, ac1.payload(1, 1)...)
 	b.segment(dhtMarker, p)
+	// eobRun writes an EOB run of the nb blocks of a scan.
+	eobRun := func() {
+		ac0.emit(b, byte(r<<4))
+		b.bits(uint32(nb-1<<r), uint(r))
+	}
 
 	// DC first.
 	b.segment(sosMarker, []byte{1, 1, 0x00, 0, 0, 0x00})
@@ -1110,21 +1179,22 @@ func pgNZInvalidStream(withNew bool, w, h int) []byte {
 		dc.emit(b, 0)
 	}
 	b.flush()
-	// AC first, Al 1: block 0 gets 1<<1 at zig 1, then an EOB run of 2*nb
-	// blocks, longer than the rest of the scan.
-	b.segment(sosMarker, []byte{1, 1, 0x00, 1, 63, 0x01})
+	// AC first, Al 3: block 0 gets 1<<3 at zig 1, then an EOB run to the
+	// end of the scan.
+	b.segment(sosMarker, []byte{1, 1, 0x00, 1, 63, 0x03})
 	ac0.emit(b, 0x01)
 	b.bits(1, 1)
-	ac0.emit(b, byte(r<<4))
-	b.bits(uint32(run-1<<r), uint(r))
+	eobRun()
 	b.flush()
-	// AC refinement with an undefined table (3), all of it within the
-	// run: only block 0's correction bit.
-	b.segment(sosMarker, []byte{1, 1, 0x03, 1, 63, 0x10})
+	// AC refinement, Al 3 to 2, decoded by the exact path: an EOB run of
+	// the whole scan, and block 0's correction bit.
+	b.segment(sosMarker, []byte{1, 1, 0x00, 1, 63, 0x32})
+	slowEnd = len(b.b)
+	eobRun()
 	b.bits(1, 1)
 	b.flush()
-	// AC refinement with a defined table: every block ends with an EOB.
-	b.segment(sosMarker, []byte{1, 1, 0x01, 1, 63, 0x10})
+	// AC refinement, Al 2 to 1: every block ends with an EOB.
+	b.segment(sosMarker, []byte{1, 1, 0x01, 1, 63, 0x21})
 	for i := 0; i < nb; i++ {
 		if withNew && i%5 == 3 {
 			ac1.emit(b, 0x11) // A new coefficient after one zero.
@@ -1136,7 +1206,7 @@ func pgNZInvalidStream(withNew bool, w, h int) []byte {
 		}
 	}
 	b.flush()
-	// One more refinement: the corrections of the coefficients now
+	// AC refinement, Al 1 to 0: the corrections of the coefficients now
 	// non-zero.
 	b.segment(sosMarker, []byte{1, 1, 0x01, 1, 63, 0x10})
 	for i := 0; i < nb; i++ {
@@ -1149,34 +1219,78 @@ func pgNZInvalidStream(withNew bool, w, h int) []byte {
 		}
 	}
 	b.flush()
-	return append(b.b, 0xff, eoiMarker)
+	return append(b.b, 0xff, eoiMarker), slowEnd
+}
+
+// pgSlowScanReader returns b one byte at a time, and has the scan whose
+// header ends at byte end decoded by the exact path: on the Read that
+// returns that byte, it sets decMinFastBlocks to math.MaxInt (decScanProg
+// reads it before it reads the scan's data), and it puts the old value
+// back on the next Read.
+type pgSlowScanReader struct {
+	b        []byte
+	pos, end int
+	old      int
+	set      bool
+}
+
+func (r *pgSlowScanReader) Read(p []byte) (int, error) {
+	if r.set {
+		decMinFastBlocks, r.set = r.old, false
+	}
+	if r.pos >= len(r.b) {
+		return 0, io.EOF
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	p[0] = r.b[r.pos]
+	r.pos++
+	if r.pos == r.end {
+		r.old, r.set = decMinFastBlocks, true
+		decMinFastBlocks = math.MaxInt
+	}
+	return 1, nil
 }
 
 // TestDecProgNZInvalid decodes pgNZInvalidStream streams through every
 // reader, with the fast path forced and not, checks that the masks are
-// invalid after the third scan, and compares the coefficients with those
-// of the exact path alone.
+// invalid after the exact path decoded the third scan (and valid when it
+// did not), and compares the coefficients with those of the exact path
+// alone.
 func TestDecProgNZInvalid(t *testing.T) {
+	old := decMinFastBlocks
+	defer func() { decMinFastBlocks = old }()
 	for _, withNew := range []bool{false, true} {
 		for _, sz := range [][2]int{{128, 128}, {64, 72}, {200, 40}} {
 			name := fmt.Sprintf("new=%v/%dx%d", withNew, sz[0], sz[1])
-			data := pgNZInvalidStream(withNew, sz[0], sz[1])
+			data, slowEnd := pgNZInvalidStream(withNew, sz[0], sz[1])
+			slow := func(b []byte) io.Reader { return &pgSlowScanReader{b: b, end: slowEnd} }
 			if r := decodeStd(bytes.NewReader(data)); r.err != nil || r.panic != nil {
 				t.Fatalf("%s: image/jpeg rejects the stream: %v", name, r)
 			}
 			for _, r := range readers {
 				compareDecode(t, name+"/"+r.name, data, r.mk)
 			}
-			old := decMinFastBlocks
 			decMinFastBlocks = 0
 			compareDecode(t, name+"/force", data, readers[0].mk)
-			d := new(decoder)
-			d.decode(bytes.NewReader(data[:len(data)-2]), false)
-			decMinFastBlocks = old
-			if d.decNZValid[0] {
-				t.Errorf("%s: the non-zero masks are still valid after the refinement with an undefined table", name)
+			compareDecode(t, name+"/force/slow", data, slow)
+			for _, sl := range []bool{false, true} {
+				var r io.Reader = bytes.NewReader(data[:len(data)-2])
+				if sl {
+					r = slow(data[:len(data)-2])
+				}
+				d := new(decoder)
+				if _, err := d.decode(r, false); err != io.ErrUnexpectedEOF {
+					t.Errorf("%s: slow=%v: %v, want %v", name, sl, err, io.ErrUnexpectedEOF)
+				}
+				if d.decNZValid[0] == sl {
+					t.Errorf("%s: slow=%v: the non-zero masks are valid=%v", name, sl, d.decNZValid[0])
+				}
 			}
+			decMinFastBlocks = old
 			pgCompareCoeffs(t, name, data, readers[0].mk)
+			pgCompareCoeffs(t, name+"/slow", data, slow)
 		}
 	}
 }

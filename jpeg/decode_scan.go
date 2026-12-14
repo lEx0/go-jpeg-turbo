@@ -127,6 +127,10 @@ func (d *decoder) decScanSeq(nComp int, scan *[maxComponents]decScanComp, mxx, m
 						}
 
 						b = block{}
+						// An EOB run (an EOBn symbol, n > 0, which image/jpeg
+						// also takes in sequential scans) skips the AC
+						// coefficients of the next blocks; the exact code
+						// handles those.
 						if !fast || d.eobRun != 0 || !d.decBlockSeq(&br, &b, c.dcH, c.acH, &dc[c.compIndex]) {
 							if fast {
 								// Redo the block with the exact code, from
@@ -216,9 +220,16 @@ const (
 //	0 1 2
 //	3 4 5
 //
-// The blocks are decoded in place: image/jpeg copies each block out of
+// The blocks are decoded in place, as image/jpeg does since the fix for
+// golang.org/issue/83603 (before it, image/jpeg copied each block out of
 // d.progCoeffs and back, which only differs when decoding fails, and then
-// the coefficients are never used.
+// the coefficients are never used).
+//
+// processSOS has checked the scan against the earlier ones (each
+// coefficient first sent with Ah = 0, then refined one bit at a time) and
+// reset d.eobRun, so an EOB run never carries over from another scan
+// (unless the tests set decKeepEOBRun); within the scan, the AC decoders
+// still continue the runs from block to block.
 func (d *decoder) decScanProg(nComp int, scan *[maxComponents]decScanComp, mxx, myy int, zigStart, zigEnd int32, ah, al uint32) error {
 	type scanComp struct {
 		compIndex int
