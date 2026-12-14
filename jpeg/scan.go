@@ -63,6 +63,10 @@ func (d *decoder) processSOS(n int) error {
 	if d.nComp == 0 {
 		return FormatError("missing SOF marker")
 	}
+	d.nScans++
+	if d.nScans > maxScans {
+		return UnsupportedError("too many scans")
+	}
 	if n < 6 || 4+2*d.nComp < n || n%2 != 0 {
 		return FormatError("SOS has wrong length")
 	}
@@ -144,8 +148,34 @@ func (d *decoder) processSOS(n int) error {
 		if zigStart != 0 && nComp != 1 {
 			return FormatError("progressive AC coefficients for more than one component")
 		}
-		if ah != 0 && ah != al+1 {
+		// Table B.3 limits Ah and Al to 0-13.
+		if ah > 13 || al > 13 || (ah != 0 && ah != al+1) {
 			return FormatError("bad successive approximation values")
+		}
+	}
+
+	// Validate and record which coefficient bit positions are being decoded.
+	// For progressive JPEGs, ITU-T T.81 Annex G requires each coefficient to
+	// be sent first with ah == 0, then refined strictly one bit at a time
+	// (ah == prevAl, al == ah-1).
+	//
+	// For sequential JPEGs (zigStart == 0, zigEnd == 63, ah == 0, al == 0),
+	// each component may be scanned only once.
+	for i := range nComp {
+		compIndex := scan[i].compIndex
+		var want uint8
+		if ah != 0 {
+			want = uint8(ah + 1)
+		}
+		next := uint8(al + 1)
+		for zig := zigStart; zig <= zigEnd; zig++ {
+			if d.coefBits[compIndex][zig] != want {
+				if d.progressive {
+					return FormatError("inconsistent progressive scan")
+				}
+				return FormatError("duplicate component scan")
+			}
+			d.coefBits[compIndex][zig] = next
 		}
 	}
 
@@ -168,6 +198,11 @@ func (d *decoder) processSOS(n int) error {
 	}
 
 	d.bits = bits{}
+	if !d.decKeepEOBRun {
+		d.eobRun = 0
+	} else if d.eobRun != 0 {
+		d.decKeptEOBRun = true
+	}
 	if !d.progressive {
 		return d.decScanSeq(nComp, &scan, mxx, myy)
 	}

@@ -46,6 +46,12 @@ const (
 	maxTq   = 3
 
 	maxComponents = 4
+
+	// maxScans is the maximum number of SOS (Start Of Scan) markers allowed
+	// in a single JPEG image. Real-world progressive encoders typically
+	// produce 6-30 scans; libjpeg's scan script parser and zune-jpeg also
+	// cap scans at 100.
+	maxScans = 100
 )
 
 const (
@@ -147,6 +153,11 @@ type decoder struct {
 	adobeTransformValid bool
 	adobeTransform      uint8
 	eobRun              uint16 // End-of-Band run, specified in section G.1.2.2.
+	nScans              int
+	// coefBits tracks the lowest successive approximation bit position received
+	// for each component and zig-zag coefficient, stored as al+1 so that 0 means
+	// the coefficient has not yet been received.
+	coefBits [maxComponents][blockSize]uint8
 
 	comp       [maxComponents]component
 	progCoeffs [maxComponents][]block // Saved state between progressive-mode scans.
@@ -171,6 +182,14 @@ type decoder struct {
 	// coefficients.
 	decNZ      [maxComponents][]uint64
 	decNZValid [maxComponents]bool
+	// decKeepEOBRun makes processSOS keep the EOB run that a scan leaves
+	// over for the next scan, as image/jpeg did before the fix for
+	// golang.org/issue/83603. Only the tests set it, to compare with the
+	// image/jpeg of a Go release without the fix. decKeptEOBRun records
+	// that a scan did start with a run left over by the previous one, the
+	// only case where keeping it changes anything.
+	decKeepEOBRun bool
+	decKeptEOBRun bool
 }
 
 // fill fills up the d.bytes.buf buffer from the underlying io.Reader. It

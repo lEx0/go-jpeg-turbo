@@ -209,26 +209,33 @@ func diffImages(got, want image.Image) string {
 	return "images differ"
 }
 
+// diffDecode describes the difference between two results of Decode, or
+// returns "" if they are the same: both panic, or the same error, or the
+// same image (diffImages).
+func diffDecode(got, want decodeResult) string {
+	if got.panic != nil || want.panic != nil {
+		if got.panic == nil || want.panic == nil {
+			return fmt.Sprintf("got %v, want %v", got, want)
+		}
+		return ""
+	}
+	if !sameError(got.err, want.err) {
+		return fmt.Sprintf("got %v, want %v", got, want)
+	}
+	if want.err == nil {
+		return diffImages(got.img, want.img)
+	}
+	return ""
+}
+
 // compareDecode decodes data with both packages (through readers made by
 // mk) and reports any difference.
 func compareDecode(t testing.TB, name string, data []byte, mk func([]byte) io.Reader) {
 	t.Helper()
 	got := decodeOurs(mk(data))
 	want := decodeStd(mk(data))
-	if got.panic != nil || want.panic != nil {
-		if got.panic == nil || want.panic == nil {
-			t.Errorf("%s: Decode: got %v, want %v", name, got, want)
-		}
-		return
-	}
-	if !sameError(got.err, want.err) {
-		t.Errorf("%s: Decode: got %v, want %v", name, got, want)
-		return
-	}
-	if want.err == nil {
-		if d := diffImages(got.img, want.img); d != "" {
-			t.Errorf("%s: Decode: %s", name, d)
-		}
+	if d := diffDecode(got, want); d != "" && !sfTolerated(data, got, want, func() io.Reader { return mk(data) }) {
+		t.Errorf("%s: Decode: %s", name, d)
 	}
 	gotC := configOurs(mk(data))
 	wantC := configStd(mk(data))

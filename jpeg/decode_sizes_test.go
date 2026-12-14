@@ -71,8 +71,8 @@ func TestDecPatchedSizes(t *testing.T) {
 						continue
 					}
 					name := fmt.Sprintf("%s@%dx%d", filepath.Base(f), sz.X, sz.Y)
-					rtCompare(t, name, func() io.Reader { return bytes.NewReader(p) })
-					rtCompare(t, name+"/chunk5", func() io.Reader { return &rtScript{data: p, c: 5} })
+					rtCompare(t, name, p, func() io.Reader { return bytes.NewReader(p) })
+					rtCompare(t, name+"/chunk5", p, func() io.Reader { return &rtScript{data: p, c: 5} })
 				}
 			}
 		})
