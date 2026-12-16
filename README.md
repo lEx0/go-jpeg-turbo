@@ -688,15 +688,20 @@ output image; the encode raises it by 0.1–0.2 MB over its input.
 
 #### Allocations
 
-Per call, from the same runs (MB and KB are 10^6 and 10^3 bytes); the purego
-build allocates the same as NEON for decodes:
+Per call, from the same runs (MB and KB are 10^6 and 10^3 bytes), except
+this package's decode rows: they were measured again on 2026-12-16, after
+the decoder stopped converting two errors it tolerates into a new interface
+value on every return (`go test -run '^$' -bench '^BenchmarkDecode$'
+-benchmem -benchtime=20x ./turbo` in `benchmarks`; the bytes per call moved
+by 3 KB at most, the allocations dropped). The purego build allocates the
+same as NEON for decodes:
 
 | Per call | `image/jpeg` | this package |
 |---|---:|---:|
-| Decode 4:2:0 q75, 960×1280 | 1.86 MB, 7 allocs | 1.88 MB (+1.0%), 11 allocs |
-| Decode 4:4:4 q92, 960×1280, 23 KB of metadata | 3.70 MB, 196 allocs | 3.72 MB (+0.5%), 200 allocs |
-| Decode 4:2:0 q85, 960×1280, progressive | 9.23 MB, 14 allocs | 9.49 MB (+2.8%), 21 allocs |
-| Decode 4:2:0 q90, 4000×3000 (12 MP) | 18.07 MB, 6 allocs | 18.09 MB (+0.1%), 10 allocs |
+| Decode 4:2:0 q75, 960×1280 | 1.86 MB, 7 allocs | 1.88 MB (+1.0%), 9 allocs |
+| Decode 4:4:4 q92, 960×1280, 23 KB of metadata | 3.70 MB, 196 allocs | 3.72 MB (+0.4%), 9 allocs |
+| Decode 4:2:0 q85, 960×1280, progressive | 9.23 MB, 14 allocs | 9.49 MB (+2.8%), 15 allocs |
+| Decode 4:2:0 q90, 4000×3000 (12 MP) | 18.07 MB, 6 allocs | 18.09 MB (+0.1%), 9 allocs |
 | `DecodeConfig` of the 4:4:4 photo | 13.6 KB, 2 allocs | 16.4 KB (+20.7%), 2 allocs |
 | Encode `*image.RGBA` q75 | 4.55 KB, 8 allocs | 137 B, 1 alloc |
 | Encode `*image.NRGBA` q75 | 4.92 MB, 1,228,808 allocs | 148 B, 1 alloc |
@@ -743,16 +748,16 @@ purego run's MP/s by that column (within the purego run, against its own
 `image/jpeg`, the logo is 3.4x; every other row is the same either way).
 Every other `GOAMD64=v1` run measured `image/jpeg` again, within 2% of these
 values. `JPEG_TURBO_LEVEL=go` (the portable kernels in the default build)
-runs within 2% of `-tags purego`. Decodes make as many allocations as on
-the M5 Pro, and their bytes per call differ by at most 100. The encodes
-write into a `bytes.Buffer` that each benchmark reuses, so there is no
-counting writer to allocate: this package makes no allocation per call,
-and `image/jpeg` 5–7 (1,228,807 and 4.9–5.0 MB for the `*image.NRGBA`).
-The other bytes per call that benchstat reports for the encodes, 1.1–3.9 KB
-for this package at the AVX-512 level (up to 17 KB at level go and with
-`-tags purego`, which run fewer iterations) and 12–36 KB for `image/jpeg`,
-mostly come from the buffer growing during the first iterations, spread
-over the run. There are no
+runs within 2% of `-tags purego`. Decodes made as many allocations as the M5
+Pro's run of the same code (before the change above), and their bytes per
+call differ by at most 100. The encodes write into a `bytes.Buffer` that
+each benchmark reuses, so there is no counting writer to allocate: this
+package makes no allocation per call, and `image/jpeg` 5–7 (1,228,807 and
+4.9–5.0 MB for the `*image.NRGBA`). The other bytes per call that benchstat
+reports for the encodes, 1.1–3.9 KB for this package at the AVX-512 level
+(up to 17 KB at level go and with `-tags purego`, which run fewer
+iterations) and 12–36 KB for `image/jpeg`, mostly come from the buffer
+growing during the first iterations, spread over the run. There are no
 saturation or peak-memory measurements for amd64.
 
 #### Building with GOAMD64=v3
