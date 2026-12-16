@@ -133,6 +133,16 @@ func main() {
 	if err := os.MkdirAll(work, 0o777); err != nil {
 		log.Fatal(err)
 	}
+	// The go commands run in the work directory find it with getcwd, which
+	// returns its real path: os/exec sets PWD only for a command without
+	// an environment of its own, and the PWD they inherit names the
+	// checkout. G5's control overlays a file under the work directory, by
+	// name, so the names must be the real ones too: on macOS os.MkdirTemp
+	// returns a path under /var/folders, a link to /private/var/folders,
+	// and with it the control saw nothing.
+	if work, err = filepath.EvalSymlinks(work); err != nil {
+		log.Fatal(err)
+	}
 
 	cur, err := loadTree("new", "working tree", root)
 	if err != nil {
