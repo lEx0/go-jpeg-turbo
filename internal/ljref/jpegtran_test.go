@@ -22,6 +22,7 @@
 package ljref
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -31,20 +32,27 @@ import (
 )
 
 // The tests in this file run libjpeg-turbo 3.2.x's jpegtran, named by
-// $JPEGTURBO_JPEGTRAN; they are skipped without it (CI has none). They are
+// $JPEGTURBO_JPEGTRAN; they are skipped without it (CI has none) and with
+// another release. They are
 // the independent check of the port: jpegtran -optimize builds its tables
 // with the real jpeg_gen_optimal_table from the counts of the scan it
 // writes, so decoding the scan with its own tables, counting its symbols
 // and running the port on the counts must give back the file's tables.
 
-// jpegtran returns the jpegtran to test against or skips the test.
+// jpegtran returns the jpegtran to test against or skips the test: without
+// one, or with another release than 3.2.x. A jpegtran that is missing or
+// fails is an error.
 func jpegtran(t *testing.T) string {
 	t.Helper()
 	path := os.Getenv(encoracle.JpegtranEnv)
 	if path == "" {
 		t.Skipf("$%s is not set", encoracle.JpegtranEnv)
 	}
-	if _, err := encoracle.JpegtranVersion(path); err != nil {
+	_, err := encoracle.JpegtranVersion(path)
+	if errors.Is(err, encoracle.ErrJpegtranVersion) {
+		t.Skip(err)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	return path

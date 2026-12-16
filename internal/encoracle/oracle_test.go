@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -343,7 +344,9 @@ func fakeJpegtran(t *testing.T) func(version, body string) string {
 	}
 }
 
-// TestJpegtranVersion checks that only libjpeg-turbo 3.2.x is accepted.
+// TestJpegtranVersion checks that only libjpeg-turbo 3.2.x is accepted,
+// and that only a jpegtran that runs and reports another release gives
+// ErrJpegtranVersion (on which the live tests skip).
 func TestJpegtranVersion(t *testing.T) {
 	fake := fakeJpegtran(t)
 	for v, ok := range map[string]bool{
@@ -357,15 +360,15 @@ func TestJpegtranVersion(t *testing.T) {
 	} {
 		path := fake(fmt.Sprintf("echo '%s' >&2", v), "cat")
 		got, err := JpegtranVersion(path)
-		if (err == nil) != ok || ok && got != v {
+		if (err == nil) != ok || ok && got != v || !ok && !errors.Is(err, ErrJpegtranVersion) {
 			t.Errorf("%q: %q, %v", v, got, err)
 		}
 	}
-	if _, err := JpegtranVersion(fake("echo 'libjpeg-turbo version 3.2.0'; exit 1", "")); err == nil {
-		t.Error("failing -version accepted")
+	if _, err := JpegtranVersion(fake("echo 'libjpeg-turbo version 3.2.0'; exit 1", "")); err == nil || errors.Is(err, ErrJpegtranVersion) {
+		t.Errorf("failing -version: %v", err)
 	}
-	if _, err := JpegtranVersion(filepath.Join(t.TempDir(), "none")); err == nil {
-		t.Error("missing jpegtran accepted")
+	if _, err := JpegtranVersion(filepath.Join(t.TempDir(), "none")); err == nil || errors.Is(err, ErrJpegtranVersion) {
+		t.Errorf("missing jpegtran: %v", err)
 	}
 }
 
@@ -435,8 +438,10 @@ func TestJpegtranRun(t *testing.T) {
 
 // TestJpegtranLive regenerates the whole manifest with the jpegtran of
 // $JPEGTURBO_JPEGTRAN (libjpeg-turbo 3.2.x) and compares it with
-// golden.txt, as _tools/progoracle would write it. Skipped without
-// jpegtran, and in -short mode.
+// golden.txt, as _tools/progoracle would write it but with golden.txt's
+// version line: another build of 3.2.x reports another line (the build
+// date) and must give the same entries. Skipped without jpegtran, with
+// another release than 3.2.x, and in -short mode.
 func TestJpegtranLive(t *testing.T) {
 	path := os.Getenv(JpegtranEnv)
 	if path == "" {
@@ -446,6 +451,9 @@ func TestJpegtranLive(t *testing.T) {
 		t.Skip("-short")
 	}
 	version, err := JpegtranVersion(path)
+	if errors.Is(err, ErrJpegtranVersion) {
+		t.Skip(err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,8 +469,11 @@ func TestJpegtranLive(t *testing.T) {
 			t.Errorf("%s: %v, manifest %v", e.ID, e, m.Entries[i])
 		}
 	}
+	if version != m.Jpegtran {
+		t.Logf("jpegtran reports %q, golden.txt was made by %q", version, m.Jpegtran)
+	}
 	var b bytes.Buffer
-	if err := (&Manifest{Jpegtran: version, Entries: entries}).Write(&b); err != nil {
+	if err := (&Manifest{Jpegtran: m.Jpegtran, Entries: entries}).Write(&b); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(b.Bytes(), data) {

@@ -980,7 +980,8 @@ the planned progressive encoder must write too
 and the debug files and `tables.txt` beside it, byte for byte; it refuses
 any other libjpeg-turbo release. CI never runs `jpegtran`: set
 `JPEGTURBO_JPEGTRAN=/path/to/jpegtran` to run the live tests of
-`internal/encoracle` and `internal/ljref` as well.
+`internal/encoracle` and `internal/ljref` as well (they skip with any
+other release than 3.2.x).
 
 ### CI
 

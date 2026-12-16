@@ -183,8 +183,15 @@ func (m *Manifest) Lookup(id string) (Entry, bool) {
 }
 
 // JpegtranEnv names the environment variable that points the live tests at
-// a libjpeg-turbo 3.2.x jpegtran; they skip when it is unset.
+// a libjpeg-turbo 3.2.x jpegtran; they skip when it is unset, and when the
+// jpegtran it names reports another release (ErrJpegtranVersion).
 const JpegtranEnv = "JPEGTURBO_JPEGTRAN"
+
+// ErrJpegtranVersion is the error that JpegtranVersion wraps when jpegtran
+// runs but reports another release than libjpeg-turbo 3.2.x: the live
+// tests skip on it, and fail on any other error (a missing or failing
+// jpegtran), while _tools/progoracle refuses every error.
+var ErrJpegtranVersion = errors.New("the oracle needs libjpeg-turbo 3.2.x")
 
 // ProgressiveArgs are the jpegtran arguments of the oracle.
 var ProgressiveArgs = []string{"-copy", "none", "-progressive"}
@@ -192,7 +199,8 @@ var ProgressiveArgs = []string{"-copy", "none", "-progressive"}
 var versionRE = regexp.MustCompile(`^libjpeg-turbo version (\d+)\.(\d+)\.(\d+)\b`)
 
 // JpegtranVersion returns the first line of `jpegtran -version`, and an
-// error unless it reports libjpeg-turbo 3.2.x. The manifest is pinned to
+// error unless it reports libjpeg-turbo 3.2.x (one that wraps
+// ErrJpegtranVersion if jpegtran ran). The manifest is pinned to
 // 3.2: libjpeg-turbo rewrote its table generator in 3.0 beta2, and another
 // rewrite would change the bytes, not the coefficients.
 func JpegtranVersion(path string) (string, error) {
@@ -204,7 +212,7 @@ func JpegtranVersion(path string) (string, error) {
 	}
 	v := versionRE.FindStringSubmatch(line)
 	if v == nil || v[1] != "3" || v[2] != "2" {
-		return line, fmt.Errorf("encoracle: %s reports %q; the oracle needs libjpeg-turbo 3.2.x", path, line)
+		return line, fmt.Errorf("encoracle: %s reports %q: %w", path, line, ErrJpegtranVersion)
 	}
 	return line, nil
 }
