@@ -348,9 +348,9 @@ func (x *XDecoder) Features() (XFeatures, error) {
 
 // Decode returns what Decode returns for the input, as a new image (the
 // coefficients of a progressive frame are decoded in memory that x keeps).
-// ctx is checked before every 4 KB of input that the decode reads (nil, or
-// a ctx whose Done is nil: never); once a check sees it done, the result
-// is ctx.Err() itself.
+// ctx is checked on entry, before Reset's error, and before every 4 KB of
+// input that the decode reads (nil, or a ctx whose Done is nil: never);
+// once a check sees it done, the result is ctx.Err() itself.
 func (x *XDecoder) Decode(ctx XContext) (image.Image, error) {
 	return x.run(ctx, xModeNew, nil)
 }
@@ -445,16 +445,18 @@ func (x *XDecoder) runPacked(ctx XContext, dst image.Image, rgba bool) (image.Im
 // run decodes the input in mode into dst.
 func (x *XDecoder) run(ctx XContext, mode xMode, dst image.Image) (image.Image, error) {
 	s := &x.ext
-	if s.inErr != nil {
-		return nil, s.inErr
-	}
 	if ctx != nil && ctx.Done() == nil {
 		ctx = nil
 	}
 	if ctx != nil {
+		// Before Reset's error too: a call made with a done ctx returns
+		// ctx.Err(), whatever the input.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+	}
+	if s.inErr != nil {
+		return nil, s.inErr
 	}
 	x.reset()
 	s.begin(mode, dst)

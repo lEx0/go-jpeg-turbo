@@ -985,6 +985,12 @@ func TestXCancel(t *testing.T) {
 	if _, err := x.Decode(nil); err != xErrCountdown {
 		t.Errorf("Decode after a failed Reset: %v", err)
 	}
+	// A ctx done on entry wins over Reset's error.
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := x.Decode(done); err != context.Canceled {
+		t.Errorf("Decode after a failed Reset, ctx done: %v, want %v", err, context.Canceled)
+	}
 	if _, err := x.Features(); err != xErrCountdown {
 		t.Errorf("Features after a failed Reset: %v", err)
 	}
