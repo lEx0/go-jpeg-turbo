@@ -33,3 +33,68 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+internal/workers, internal/bufpool and internal/ctxio are adapted from
+go-webp v2.1.0 (https://github.com/kolesa-team/go-webp), Copyright (c) 2019
+Amangeldy Kadyl, MIT License; the adapted files keep its license header.
+
+internal/ljref/gen.go is a Go translation of jpeg_gen_optimal_table and of
+the table checks of jpeg_make_c_derived_tbl from libjpeg-turbo 3.2.0
+(src/jchuff.c); its header lists the changes from the C code. The original
+file carries:
+
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1991-1997, Thomas G. Lane.
+   Lossless JPEG Modifications:
+   Copyright (C) 1999, Ken Murchison.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2009-2011, 2014-2016, 2018-2026, D. R. Commander.
+   Copyright (C) 2015, Matthieu Darbois.
+   Copyright (C) 2018, Matthias Räncker.
+   Copyright (C) 2020, Arm Limited.
+   Copyright (C) 2022, Felix Hanau.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+This software is based in part on the work of the Independent JPEG Group.
+
+That code is distributed under the IJG License, which libjpeg-turbo applies
+to the libjpeg API library, including any code inherited from libjpeg and
+any modifications to that code. README.ijg, libjpeg-turbo 3.2.0's copy of
+the IJG README, is included unaltered in the root of this repository. The
+"In legalese" part of its LEGAL ISSUES section reads:
+
+The authors make NO WARRANTY or representation, either express or implied,
+with respect to this software, its quality, accuracy, merchantability, or
+fitness for a particular purpose.  This software is provided "AS IS", and you,
+its user, assume the entire risk as to its quality and accuracy.
+
+This software is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+All Rights Reserved except as specified below.
+
+Permission is hereby granted to use, copy, modify, and distribute this
+software (or portions thereof) for any purpose, without fee, subject to these
+conditions:
+(1) If any part of the source code for this software is distributed, then this
+README file must be included, with this copyright and no-warranty notice
+unaltered; and any additions, deletions, or changes to the original files
+must be clearly indicated in accompanying documentation.
+(2) If only executable code is distributed, then the accompanying
+documentation must state that "this software is based in part on the work of
+the Independent JPEG Group".
+(3) Permission for use of this software is granted only if the user accepts
+full responsibility for any undesirable consequences; the authors accept
+NO LIABILITY for damages of any kind.
+
+These conditions apply to any software derived from or based on the IJG code,
+not just to the unmodified library.  If you use our work, you ought to
+acknowledge us.
+
+Permission is NOT granted for the use of any IJG author's name or company name
+in advertising or publicity relating to this software or products derived from
+it.  This software may be referred to only as "the Independent JPEG Group's
+software".
+
+We specifically permit and encourage the use of this software as the basis of
+commercial products, provided that all warranty or liability claims are
+assumed by the product vendor.

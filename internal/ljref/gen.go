@@ -37,12 +37,13 @@
 //	file.
 //
 // This software is based in part on the work of the Independent JPEG Group.
-// The IJG license is reproduced in the NOTICE file. Changes from the C code:
-// it is translated to Go; errors are returned instead of ERREXIT; the
-// frequency array is taken by value instead of being clobbered; the spots
-// where the C code would index out of bounds, on inputs no JPEG coder
-// produces, return an error instead; and bit_pos[0], which the C code
-// leaves uninitialized, is 0 (see GenOptimalTable).
+// The README.ijg it refers to is libjpeg-turbo 3.2.0's, unaltered, in the
+// root of this repository, and the NOTICE file reproduces the IJG license.
+// Changes from the C code: it is translated to Go; errors are returned
+// instead of ERREXIT; the frequency array is taken by value instead of
+// being clobbered; the spots where the C code would index out of bounds, on
+// inputs no JPEG coder produces, return an error instead; and bit_pos[0],
+// which the C code leaves uninitialized, is 0 (see GenOptimalTable).
 
 // Package ljref holds test references for the progressive encoder of
 // docs/extended-api.md: a literal port of libjpeg-turbo 3.2.0's optimal

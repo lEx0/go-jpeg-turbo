@@ -23,7 +23,7 @@
 // suite. Build with -tags purego for the portable Go code that the other
 // architectures run. On amd64 the environment variable JPEG_TURBO_LEVEL
 // (go, sse41, avx2 or avx512) selects the kernels of a lower SIMD level
-// than the CPU's best, as it does for the jpeg package's tests; see
+// than the CPU's best, as it does for the codec's tests; see
 // level.go.
 package turbo
 

@@ -22,8 +22,8 @@
 package turbo
 
 // The library picks its SIMD level once, from the CPU, and has no knob for
-// it. The benchmarks select a lower level the way the jpeg package's
-// tests do (jpeg/level_test.go): through the internal packages, which this
+// it. The benchmarks select a lower level the way the codec's tests do
+// (internal/jpeg/level_test.go): through the internal packages, which this
 // module may import because its import path lies under the repository's.
 // run.sh's builds turbo-sse41, turbo-avx2 and so on set the variable.
 

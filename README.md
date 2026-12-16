@@ -268,11 +268,11 @@ go run -race ./_examples/batch -out ''         # race detector, nothing written
 [`_examples/batch`](_examples/batch/main.go) re-encodes every JPEG under a
 directory and groups the files `Decode` rejects by error message. On
 `testdata` (M5 Pro, `-out ''`; the time includes reading the files and
-varied from 19 to 41 ms between runs):
+varied from 20 to 39 ms between runs):
 
 ```
-1233 JPEG files under testdata, quality 80, workers 15
-re-encoded 1045: 24.9 megapixels, 5.2 MiB -> 4.0 MiB, in 30ms (823 megapixels/s)
+1241 JPEG files under testdata, quality 80, workers 15
+re-encoded 1053: 25.0 megapixels, 5.2 MiB -> 4.0 MiB, in 21ms (1207 megapixels/s)
 skipped 86: invalid JPEG format: missing 0xff00 sequence (testdata/corpus/photo16x16_141211_prog.jpeg, ...)
 skipped 1: invalid JPEG format: total sampling factors too large (testdata/corpus/photo33x31_441111_seqscans7.jpeg, ...)
 skipped 66: unsupported JPEG feature: luma/chroma subsampling ratio (testdata/corpus/photo16x16_311111_base.jpeg, ...)
@@ -825,6 +825,7 @@ go install golang.org/x/perf/cmd/benchstat@latest
 
 make bench-compare                                 # benchmarks/run.sh: the M5 Pro tables, about 20 minutes
 make bench-compare ROUNDS=3 RSS_ROUNDS=1 SAT=0     # a quick look, about 5 minutes
+PROG=1 make bench-compare                          # also the progressive decodes (needs jpegtran and cjpeg)
 BUILDS="std turbo-purego turbo-sse41 turbo-avx2 turbo-avx512" PIN=2 benchmarks/run.sh   # amd64 levels on one CPU (Linux)
 ```
 
@@ -837,6 +838,12 @@ The knobs are environment variables of run.sh, or make variables:
 - `ROUNDS` (10), `BENCHTIME` (1s), `SAT` (1; 0 skips the saturation
   benchmarks), `SATTIME` (2s), `RSS_ROUNDS` (5; 0 skips the peak-memory
   runs), `OUT` (`benchmarks/out`).
+- `PROG` (0): 1 adds the progressive decodes (`BenchmarkDecodeProgressive`,
+  [`benchmarks/suite/progressive.go`](benchmarks/suite/progressive.go)) and
+  their peak-memory run, which the tables above leave out. Their 12 MP
+  inputs are made by `benchmarks/gen.sh`, which run.sh calls and which needs
+  libjpeg-turbo's `jpegtran` and `cjpeg` in `PATH`; the 960×1280 ones are
+  committed in `benchmarks/data/prog`.
 - `PIN`: on Linux, a `taskset -c` CPU list for the single-call and
   peak-memory runs, as the EPYC tables were measured (set the frequency
   governor yourself; env.txt records it).
@@ -854,6 +861,9 @@ go test -run '^$' -bench '^BenchmarkEncode$/^img=RGBA$/' -benchmem -count 6 -tag
 go test -short ./...                 # TestSameAsStd, without the 12 MP workloads
 go run ./turbo/rss -mode gen         # make the 12 MP inputs first, as run.sh does
 go run ./turbo/rss -mode dec12       # one peak-memory measurement (or -mode enc12 -q 90)
+./gen.sh                             # the 12 MP progressive inputs (gen.sh commit remakes data/prog too)
+go test -run '^$' -bench '^BenchmarkDecodeProgressive$' -benchmem ./std ./turbo
+go run ./turbo/rss -mode decprog12   # one peak-memory measurement of a progressive decode
 cd ..
 
 make bench                           # BenchmarkCompatDecode and BenchmarkCompatEncode in ./internal/jpeg
@@ -960,6 +970,18 @@ libjpeg-turbo 3.2.0. It needs both `cjpeg` and `jpegtran` in `PATH`, and it
 deletes `testdata/corpus` before it starts (`git checkout testdata/corpus`
 restores it).
 
+**The progressive oracle.** For the 484 cases of `internal/encoracle`,
+[`testdata/jpegenc/golden.txt`](testdata/jpegenc/golden.txt) pins the
+SHA-256 and length of the bytes from SOF2 to EOI that libjpeg-turbo 3.2's
+`jpegtran -copy none -progressive` writes for `jpeg.Encode`'s file, which
+the planned progressive encoder must write too
+([docs/extended-api.md](docs/extended-api.md)).
+`go run ./_tools/progoracle -jpegtran /path/to/jpegtran` regenerates it,
+and the debug files and `tables.txt` beside it, byte for byte; it refuses
+any other libjpeg-turbo release. CI never runs `jpegtran`: set
+`JPEGTURBO_JPEGTRAN=/path/to/jpegtran` to run the live tests of
+`internal/encoracle` and `internal/ljref` as well.
+
 ### CI
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push to
@@ -1036,3 +1058,9 @@ MIT, see [LICENSE](LICENSE). The decoder and the encoder front end are
 derived from the Go standard library's `image/jpeg` (Go 1.27, BSD-style
 license), and `internal/dct` and `internal/imageutil` contain code copied
 from it and from `image/internal/imageutil`; see [NOTICE](NOTICE).
+`internal/ljref`, a test reference that no package of the library
+imports, translates part of libjpeg-turbo 3.2.0 (`src/jchuff.c`) and is
+based in part on the work of the Independent JPEG Group (IJG License; see
+NOTICE and [README.ijg](README.ijg)). `internal/workers`,
+`internal/bufpool` and `internal/ctxio` are adapted from
+[go-webp](https://github.com/kolesa-team/go-webp) v2.1.0 (MIT).

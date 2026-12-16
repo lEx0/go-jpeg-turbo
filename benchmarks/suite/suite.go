@@ -25,8 +25,8 @@
 // workloads on the same inputs.
 //
 // The decode and encode workloads, and their names, are those of
-// BenchmarkCompatDecode and BenchmarkCompatEncode in the jpeg package
-// (jpeg/bench_compat_test.go), plus a 12 MP photo in each direction (see
+// BenchmarkCompatDecode and BenchmarkCompatEncode in internal/jpeg
+// (bench_compat_test.go), plus a 12 MP photo in each direction (see
 // data.go). The README's Apple M5 Pro tables come from this suite (run.sh);
 // its AMD EPYC tables from the Compat benchmarks. The progressive decode
 // workloads (progressive.go) run on request (run.sh with PROG=1).
@@ -69,7 +69,7 @@ type Codec interface {
 
 // DecodeFile is a decode workload.
 type DecodeFile struct {
-	Name string // sub-benchmark name, as in jpeg/bench_compat_test.go
+	Name string // sub-benchmark name, as in internal/jpeg/bench_compat_test.go
 	File string // path in the repository's testdata, or "" for the generated 12 MP photo
 }
 

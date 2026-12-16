@@ -29,14 +29,15 @@ race:
 
 # go vet (asmdecl included) of the default and purego builds, and of both
 # the amd64 and the arm64 assembly whatever the host is. Also the example
-# programs, _tools/gencorpus (which regenerates testdata/corpus) and
-# _tools/gates (make gates), which ./... skips because their directories
-# start with "_"; the ignore-tagged internal/cpuinfo/levels.go, which make
-# levels runs (a file, so in a go vet of its own); and the benchmarks
-# module, which ./... does not reach either. All of them use the
-# package's API, and the benchmarks and levels.go reach into internal/.
+# programs, _tools/gencorpus (which regenerates testdata/corpus),
+# _tools/progoracle (testdata/jpegenc) and _tools/gates (make gates),
+# which ./... skips because their directories start with "_"; the
+# ignore-tagged internal/cpuinfo/levels.go, which make levels runs (a
+# file, so in a go vet of its own); and the benchmarks module, which ./...
+# does not reach either. All of them use the package's API, and the
+# benchmarks and levels.go reach into internal/.
 EXAMPLES ?= ./_examples/decode ./_examples/encode ./_examples/batch
-TOOLS ?= ./_tools/gencorpus ./_tools/gates
+TOOLS ?= ./_tools/gencorpus ./_tools/progoracle ./_tools/gates
 vet:
 	$(GO) vet ./... $(EXAMPLES) $(TOOLS)
 	$(GO) vet internal/cpuinfo/levels.go
@@ -76,8 +77,9 @@ bench:
 # (decode, DecodeConfig, encode, 12 MP photos, saturation, peak memory),
 # with the -tags purego build as a third column. Needs benchstat (go
 # install golang.org/x/perf/cmd/benchstat@latest); about 20 minutes. The
-# knobs are environment variables, e.g. make bench-compare ROUNDS=3 SAT=0;
-# see the top of benchmarks/run.sh.
+# knobs are environment variables, e.g. make bench-compare ROUNDS=3 SAT=0,
+# or PROG=1 for the progressive decodes too, which needs libjpeg-turbo's
+# jpegtran and cjpeg; see the top of benchmarks/run.sh.
 bench-compare:
 	./benchmarks/run.sh
 

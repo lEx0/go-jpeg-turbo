@@ -31,7 +31,7 @@ import (
 )
 
 // Check compares c with the standard library on every workload of the
-// suite, as the jpeg package's tests do on many more inputs: the decoded
+// suite, as the codec's tests do on many more inputs: the decoded
 // images must be reflect.DeepEqual (plane padding included), DecodeConfig
 // must return the same config and Encode must write the same bytes.
 // run.sh runs it once per build before measuring, so that a broken or
