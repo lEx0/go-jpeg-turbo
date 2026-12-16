@@ -23,15 +23,18 @@ package jpeg
 
 import (
 	"bytes"
+	"image"
 	std "image/jpeg"
 	"testing"
 )
 
-// BenchmarkDecodeReuse decodes the sequential benchmark images (see
-// benchDecodeFiles) into the image of an earlier decode, so that it
-// measures the entropy decoding and reconstruction (decScanSeq) without the
-// allocation and first touch of the image, which make BenchmarkCompatDecode
-// noisy on a loaded machine. MB/s is megapixels per second.
+// BenchmarkDecodeReuse decodes the benchmark images (see benchDecodeFiles)
+// into the memory of an earlier decode: the image and its fourth plane,
+// and the coefficients and masks of a progressive frame, cleared as a new
+// allocation is. It measures the entropy decoding and reconstruction
+// without the allocation and first touch of that memory, which make
+// BenchmarkCompatDecode noisy on a loaded machine. MB/s is megapixels per
+// second.
 //
 // It is the benchmark for changes of the block loop. One such change was
 // tried for the store-to-load forwarding stall that the dct benchmarks see
@@ -50,22 +53,40 @@ func BenchmarkDecodeReuse(b *testing.B) {
 	for _, f := range benchDecodeFiles {
 		data := readFile(b, f.path)
 		var d0 decoder
-		m, err := d0.decode(bytes.NewReader(data), false)
-		if err != nil {
+		if _, err := d0.decode(bytes.NewReader(data), false); err != nil {
 			b.Fatal(err)
 		}
-		if d0.progressive || d0.flex || d0.nComp == 4 {
-			continue
-		}
-		redecode := func(d *decoder, r *bytes.Reader) {
-			*d = decoder{img1: d0.img1, img3: d0.img3}
+		// With an image there, processSOS does not call makeImg, which
+		// sets flex mode and the fourth plane: they come from layout, as
+		// for a decoder that brings its own memory.
+		mxx := (d0.width + 8*d0.maxH - 1) / (8 * d0.maxH)
+		myy := (d0.height + 8*d0.maxV - 1) / (8 * d0.maxV)
+		l := d0.layout(mxx, myy)
+		redecode := func(d *decoder, r *bytes.Reader) image.Image {
+			*d = decoder{img1: d0.img1, img3: d0.img3, flex: l.flex, blackPix: d0.blackPix, blackStride: l.blackStride}
+			// Only the components that d0 had coefficients and masks for:
+			// a component with coefficients is reconstructed, and
+			// decScanProg allocates a component's mask, valid, at its
+			// first AC scan, which is the state given here.
+			for ci, c := range d0.progCoeffs {
+				if c != nil {
+					clear(c)
+					d.progCoeffs[ci] = c
+				}
+				if nz := d0.decNZ[ci]; nz != nil {
+					clear(nz)
+					d.decNZ[ci], d.decNZValid[ci] = nz, true
+				}
+			}
 			r.Reset(data)
-			if _, err := d.decode(r, false); err != nil {
+			m, err := d.decode(r, false)
+			if err != nil {
 				b.Fatal(err)
 			}
+			return m
 		}
 		d, r := new(decoder), new(bytes.Reader)
-		redecode(d, r)
+		m := redecode(d, r)
 		want, err := std.Decode(bytes.NewReader(data))
 		if err != nil {
 			b.Fatal(err)

@@ -12,50 +12,86 @@ import (
 
 // makeImg allocates and initializes the destination image.
 func (d *decoder) makeImg(mxx, myy int) {
+	l := d.layout(mxx, myy)
 	if d.nComp == 1 {
-		m := image.NewGray(image.Rect(0, 0, 8*mxx, 8*myy))
+		m := image.NewGray(image.Rect(0, 0, l.w, l.h))
 		d.img1 = m.SubImage(image.Rect(0, 0, d.width, d.height)).(*image.Gray)
 		return
 	}
+
+	d.flex = l.flex
+	m := image.NewYCbCr(image.Rect(0, 0, l.w, l.h), l.ratio)
+	d.img3 = m.SubImage(image.Rect(0, 0, d.width, d.height)).(*image.YCbCr)
+
+	if d.nComp == 4 {
+		d.blackPix = make([]byte, l.blackStride*l.blackRows)
+		d.blackStride = l.blackStride
+	}
+}
+
+// imgLayout is the shape of the image that makeImg allocates for a frame
+// of mxx by myy MCUs.
+type imgLayout struct {
+	// w and h are the size in pixels of the full image, padded to whole
+	// MCUs; makeImg returns its subimage of the frame's size.
+	w, h int
+	// ratio is the subsample ratio of the image.YCbCr (three and four
+	// components); flex mode uses 4:4:4.
+	ratio image.YCbCrSubsampleRatio
+	// flex reports non-standard subsampling (see decoder.flex).
+	flex bool
+	// blackStride and blackRows are the size of the fourth plane (four
+	// components only).
+	blackStride, blackRows int
+}
+
+// layout returns the shape of the image that makeImg allocates, without
+// changing d. It is makeImg's computation on its own, for the code that
+// needs the shape before makeImg runs, or in place of it: the extended
+// decoder reports flex mode and the ratio at the first SOS marker (d.flex
+// is set only by makeImg, after that) and places its planes in memory
+// that it keeps between decodes.
+func (d *decoder) layout(mxx, myy int) imgLayout {
+	if d.nComp == 1 {
+		return imgLayout{w: 8 * mxx, h: 8 * myy}
+	}
+	l := imgLayout{w: 8 * d.maxH * mxx, h: 8 * d.maxV * myy}
 
 	// Determine if we need flex mode for non-standard subsampling.
 	// Flex mode is needed when:
 	// - Cb and Cr have different sampling factors, or
 	// - The Y component doesn't have the maximum sampling factors, or
 	// - The ratio doesn't match any standard YCbCrSubsampleRatio.
-	subsampleRatio := image.YCbCrSubsampleRatio444
+	l.ratio = image.YCbCrSubsampleRatio444
 	if d.comp[1].h != d.comp[2].h || d.comp[1].v != d.comp[2].v ||
 		d.maxH != d.comp[0].h || d.maxV != d.comp[0].v {
-		d.flex = true
+		l.flex = true
 	} else {
 		hRatio := d.maxH / d.comp[1].h
 		vRatio := d.maxV / d.comp[1].v
 		switch hRatio<<4 | vRatio {
 		case 0x11:
-			subsampleRatio = image.YCbCrSubsampleRatio444
+			l.ratio = image.YCbCrSubsampleRatio444
 		case 0x12:
-			subsampleRatio = image.YCbCrSubsampleRatio440
+			l.ratio = image.YCbCrSubsampleRatio440
 		case 0x21:
-			subsampleRatio = image.YCbCrSubsampleRatio422
+			l.ratio = image.YCbCrSubsampleRatio422
 		case 0x22:
-			subsampleRatio = image.YCbCrSubsampleRatio420
+			l.ratio = image.YCbCrSubsampleRatio420
 		case 0x41:
-			subsampleRatio = image.YCbCrSubsampleRatio411
+			l.ratio = image.YCbCrSubsampleRatio411
 		case 0x42:
-			subsampleRatio = image.YCbCrSubsampleRatio410
+			l.ratio = image.YCbCrSubsampleRatio410
 		default:
-			d.flex = true
+			l.flex = true
 		}
 	}
 
-	m := image.NewYCbCr(image.Rect(0, 0, 8*d.maxH*mxx, 8*d.maxV*myy), subsampleRatio)
-	d.img3 = m.SubImage(image.Rect(0, 0, d.width, d.height)).(*image.YCbCr)
-
 	if d.nComp == 4 {
-		h3, v3 := d.comp[3].h, d.comp[3].v
-		d.blackPix = make([]byte, 8*h3*mxx*8*v3*myy)
-		d.blackStride = 8 * h3 * mxx
+		l.blackStride = 8 * d.comp[3].h * mxx
+		l.blackRows = 8 * d.comp[3].v * myy
 	}
+	return l
 }
 
 // Specified in section B.2.3.
