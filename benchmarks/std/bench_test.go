@@ -27,8 +27,9 @@ import (
 	"github.com/lEx0/go-jpeg-turbo/benchmarks/suite"
 )
 
-func BenchmarkDecode(b *testing.B)       { suite.Decode(b, Codec{}) }
-func BenchmarkDecodeConfig(b *testing.B) { suite.DecodeConfig(b, Codec{}) }
-func BenchmarkEncode(b *testing.B)       { suite.Encode(b, Codec{}) }
-func BenchmarkSatDecode(b *testing.B)    { suite.SatDecode(b, Codec{}) }
-func BenchmarkSatEncode(b *testing.B)    { suite.SatEncode(b, Codec{}) }
+func BenchmarkDecode(b *testing.B)            { suite.Decode(b, Codec{}) }
+func BenchmarkDecodeConfig(b *testing.B)      { suite.DecodeConfig(b, Codec{}) }
+func BenchmarkDecodeProgressive(b *testing.B) { suite.DecodeProgressive(b, Codec{}) }
+func BenchmarkEncode(b *testing.B)            { suite.Encode(b, Codec{}) }
+func BenchmarkSatDecode(b *testing.B)         { suite.SatDecode(b, Codec{}) }
+func BenchmarkSatEncode(b *testing.B)         { suite.SatEncode(b, Codec{}) }

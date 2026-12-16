@@ -28,7 +28,15 @@
 // BenchmarkCompatDecode and BenchmarkCompatEncode in the jpeg package
 // (jpeg/bench_compat_test.go), plus a 12 MP photo in each direction (see
 // data.go). The README's Apple M5 Pro tables come from this suite (run.sh);
-// its AMD EPYC tables from the Compat benchmarks.
+// its AMD EPYC tables from the Compat benchmarks. The progressive decode
+// workloads (progressive.go) run on request (run.sh with PROG=1).
+//
+// Adding an implementation (the extended API's jpegdec and jpegenc, tracks
+// 1A and 3A of docs/extended-api.md, will): an adapter package next to
+// ../std and ../turbo with a Codec, the Benchmark functions of
+// ../turbo/bench_test.go, TestSameAsStd and an rss command, and its builds
+// in run.sh (see the comment at its build step). There is no adapter for
+// them before the packages exist.
 //
 // See run.sh in the parent directory and the Benchmarks section of the
 // repository README.
@@ -178,11 +186,18 @@ func mustRead(b *testing.B, f DecodeFile) (data []byte, pixels int) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	return data, mustPixels(b, f.Name, data)
+}
+
+// mustPixels returns the pixel count of the JPEG file data of workload
+// name.
+func mustPixels(b *testing.B, name string, data []byte) int {
+	b.Helper()
 	cfg, err := stdjpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		b.Fatalf("%s: %v", f.Name, err)
+		b.Fatalf("%s: %v", name, err)
 	}
-	return data, cfg.Width * cfg.Height
+	return cfg.Width * cfg.Height
 }
 
 func mustSource(b *testing.B, name string) (m image.Image, pixels int) {
@@ -236,15 +251,21 @@ func Decode(b *testing.B, c Codec) {
 	for _, f := range DecodeFiles {
 		b.Run("img="+f.Name, func(b *testing.B) {
 			data, px := mustRead(b, f)
-			timed(b, px, func() {
-				for i := 0; i < b.N; i++ {
-					if _, err := c.Decode(bytes.NewReader(data)); err != nil {
-						b.Fatal(err)
-					}
-				}
-			})
+			decodeLoop(b, c, data, px)
 		})
 	}
+}
+
+// decodeLoop is the measured part of a decode benchmark: one Decode of
+// data, a file of the given pixel count, per operation.
+func decodeLoop(b *testing.B, c Codec, data []byte, pixels int) {
+	timed(b, pixels, func() {
+		for i := 0; i < b.N; i++ {
+			if _, err := c.Decode(bytes.NewReader(data)); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 // DecodeConfig benchmarks one DecodeConfig per operation:
