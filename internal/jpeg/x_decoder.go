@@ -148,9 +148,6 @@ const (
 // it.
 type xDecState struct {
 	limits XLimits
-	// useThreads is Options.UseThreads: the stages that borrow helpers
-	// (tracks 1B, 1C, 1D and PD2) run serially without it.
-	useThreads bool
 
 	// The input: data is what the decodes read, own the memory of
 	// Reset's copies (data, or spare), inErr Reset's read error, which
@@ -231,8 +228,8 @@ func (x *XDecoder) SetLimits(l XLimits) {
 	x.ext.limits = l
 }
 
-// SetUseThreads sets Options.UseThreads for the decodes that follow. The
-// decodes only record it for now: the stages that borrow helpers read it.
+// SetUseThreads sets Options.UseThreads for the decodes that follow: the
+// stages that borrow helpers (extState.useThreads) run only with it.
 func (x *XDecoder) SetUseThreads(on bool) {
 	x.ext.useThreads = on
 }

@@ -51,10 +51,11 @@ func xBandsSetUp(tb testing.TB) {
 	xKnobs.noProgPipe = true
 }
 
-// xBandsDecoder returns an XDecoder with useThreads and a set of counts.
+// xBandsDecoder returns an XDecoder with UseThreads, set as jpegdec sets
+// it, and a set of counts.
 func xBandsDecoder() (*XDecoder, *xCounts) {
 	x := NewXDecoder()
-	x.ext.useThreads = true
+	x.SetUseThreads(true)
 	counts := new(xCounts)
 	x.ext.counts = counts
 	return x, counts
@@ -306,8 +307,8 @@ func TestXBandsMutations(t *testing.T) {
 	}
 }
 
-// TestXBandsThreshold checks the gates of the bands: without useThreads,
-// for flex frames, and below xBandsMinRecon the core pass runs; at it, the
+// TestXBandsThreshold checks the gates of the bands: without UseThreads
+// (XDecoder.SetUseThreads, as jpegdec sets it), for flex frames, and below xBandsMinRecon the core pass runs; at it, the
 // bands; and the default keeps a 960x1280 file serial (0.4-1.0 ms of
 // reconstruction, docs/extended-api.md §9).
 func TestXBandsThreshold(t *testing.T) {
@@ -350,12 +351,12 @@ func TestXBandsThreshold(t *testing.T) {
 	xBandsMinRecon = cost
 	run("at", x, counts, true)
 
-	x.ext.useThreads = false
-	run("no useThreads", x, counts, false)
+	x.SetUseThreads(false)
+	run("no UseThreads", x, counts, false)
 
 	xBandsMinRecon = 0
 	flex := readFile(t, "../../testdata/corpus/photo33x31_221122_prog.jpeg")
-	x.ext.useThreads = true
+	x.SetUseThreads(true)
 	before := counts.snapshot()
 	if d := diffDecode(xDecode(x, flex), decodeOurs(bytes.NewReader(flex))); d != "" {
 		t.Fatal(d)
