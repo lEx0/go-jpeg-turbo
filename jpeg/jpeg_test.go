@@ -97,10 +97,32 @@ func TestWrappers(t *testing.T) {
 		for _, o := range []*jpeg.Options{nil, {Quality: 1}, {Quality: 90}, {Quality: 100}} {
 			var got, want bytes.Buffer
 			err := jpeg.Encode(&got, m, o)
-			wantErr := core.Encode(&want, m, o)
+			wantErr := core.Encode(&want, m, (*core.Options)(o))
 			if err != nil || wantErr != nil || !bytes.Equal(got.Bytes(), want.Bytes()) {
 				t.Errorf("%s: Encode with %+v: %d bytes, %v; internal/jpeg: %d bytes, %v", f, o, got.Len(), err, want.Len(), wantErr)
 			}
+		}
+	}
+}
+
+// TestTypes checks where the exported types are declared: Options and
+// Reader in this package, as in image/jpeg, so that go doc shows their
+// field and methods, and the error types in internal/jpeg, whose errors
+// Decode returns (aliases).
+func TestTypes(t *testing.T) {
+	const facade = "github.com/lEx0/go-jpeg-turbo/jpeg"
+	const codec = "github.com/lEx0/go-jpeg-turbo/internal/jpeg"
+	for _, c := range []struct {
+		typ  reflect.Type
+		want string
+	}{
+		{reflect.TypeFor[jpeg.Options](), facade},
+		{reflect.TypeFor[jpeg.Reader](), facade},
+		{reflect.TypeFor[jpeg.FormatError](), codec},
+		{reflect.TypeFor[jpeg.UnsupportedError](), codec},
+	} {
+		if got := c.typ.PkgPath(); got != c.want {
+			t.Errorf("%v is declared in %s, want %s", c.typ, got, c.want)
 		}
 	}
 }

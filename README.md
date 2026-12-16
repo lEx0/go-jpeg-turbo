@@ -892,7 +892,7 @@ go test -short ./...    # fewer inputs in the sweeps: about 15 s on the M5 Pro
 ```
 
 The decoder and the encoder are in `internal/jpeg`, with their tests;
-`jpeg` re-exports their API (its types are aliases of `internal/jpeg`'s)
+`jpeg` re-exports their API (its error types are aliases of `internal/jpeg`'s)
 and registers the format with `image`.
 
 `-short` keeps every kernel at every level but runs fewer inputs through the

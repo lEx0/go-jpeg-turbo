@@ -4,7 +4,7 @@
 
 // Package jpeg implements the JPEG decoder and encoder of
 // github.com/lEx0/go-jpeg-turbo/jpeg, which re-exports this package's API
-// (its types are aliases of this package's) and registers the "jpeg"
+// (its error types are aliases of this package's) and registers the "jpeg"
 // format with package image. This package does not register it: other
 // packages of the module import it, and importing them must not add a
 // second "jpeg" decoder to the registry.
