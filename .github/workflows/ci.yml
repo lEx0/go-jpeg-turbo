@@ -151,13 +151,14 @@ jobs:
         run: go build ./...
       # The library part of make vet: the default and purego builds, the
       # assembly of both architectures (asmdecl) whatever the runner is,
-      # the examples, _tools/gencorpus, _tools/progoracle and _tools/gates,
-      # which ./... skips (see "Run examples"), and levels.go, which make
-      # levels runs and whose ignore tag keeps it out of ./... (a file needs
-      # a go vet of its own). The benchmark module has its own step below.
+      # the examples, _tools/gencorpus, _tools/progoracle, _tools/gates and
+      # _tools/genstrip, which ./... skips (see "Run examples"), and
+      # levels.go, which make levels runs and whose ignore tag keeps it out
+      # of ./... (a file needs a go vet of its own). The benchmark module
+      # has its own step below.
       - name: Vet
         run: |
-          go vet ./... ./_examples/decode ./_examples/encode ./_examples/batch ./_tools/gencorpus ./_tools/progoracle ./_tools/gates
+          go vet ./... ./_examples/decode ./_examples/encode ./_examples/batch ./_tools/gencorpus ./_tools/progoracle ./_tools/gates ./_tools/genstrip
           go vet internal/cpuinfo/levels.go
           go vet -tags purego ./...
           GOARCH=amd64 go vet ./...

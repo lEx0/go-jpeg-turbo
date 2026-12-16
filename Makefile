@@ -31,16 +31,17 @@ race:
 # go vet (asmdecl included) of the default and purego builds, and of both
 # the amd64 and the arm64 assembly whatever the host is. Also the example
 # programs, _tools/gencorpus (which regenerates testdata/corpus),
-# _tools/progoracle (testdata/jpegenc) and _tools/gates (make gates),
-# which ./... skips because their directories start with "_"; the
-# ignore-tagged internal/cpuinfo/levels.go, which make levels runs (a
-# file, so in a go vet of its own); and the benchmarks module, which ./...
-# does not reach either. The examples use the package's API;
-# _tools/progoracle, the benchmarks and levels.go also reach into
-# internal/, and _tools/gencorpus and _tools/gates import no package of
+# _tools/progoracle (testdata/jpegenc), _tools/gates (make gates) and
+# _tools/genstrip (internal/jpeg/x_enc_strip_gen.go), which ./... skips
+# because their directories start with "_"; the ignore-tagged
+# internal/cpuinfo/levels.go, which make levels runs (a file, so in a go
+# vet of its own); and the benchmarks module, which ./... does not reach
+# either. The examples use the package's API; _tools/progoracle, the
+# benchmarks and levels.go also reach into internal/, and
+# _tools/gencorpus, _tools/gates and _tools/genstrip import no package of
 # this module.
 EXAMPLES ?= ./_examples/decode ./_examples/encode ./_examples/batch
-TOOLS ?= ./_tools/gencorpus ./_tools/progoracle ./_tools/gates
+TOOLS ?= ./_tools/gencorpus ./_tools/progoracle ./_tools/gates ./_tools/genstrip
 vet:
 	$(GO) vet ./... $(EXAMPLES) $(TOOLS)
 	$(GO) vet internal/cpuinfo/levels.go
@@ -86,21 +87,34 @@ bench:
 bench-compare:
 	./benchmarks/run.sh
 
-# Each fuzz target of internal/jpeg for FUZZTIME, e.g. make fuzz
-# FUZZTIME=10m FUZZFLAGS=-parallel=8. JPEG_TURBO_LEVEL selects the
-# kernels. The fuzzer sees the coverage of Go code only, not of the
-# assembly kernels: FuzzLevelKernels shapes its inputs to reach their
-# paths (level_test.go). FuzzDecProgGen turns the fuzzer's bytes into a
-# progressive stream (scan script, tables, entropy-coded data;
-# decode_proggen_test.go), which gets further into the progressive decoder
-# than mutations of a file do.
-FUZZ ?= FuzzCompatDecode FuzzDecCompatFast FuzzCompatEncode FuzzLevelKernels FuzzDecProgGen
+# Each fuzz target in FUZZ for FUZZTIME, e.g. make fuzz FUZZTIME=10m
+# FUZZFLAGS=-parallel=8 or FUZZ=jpegdec:FuzzDecoder. A target is a fuzz
+# function of internal/jpeg, or dir:Fuzz for one in another package
+# directory. JPEG_TURBO_LEVEL selects the kernels. The fuzzer sees the
+# coverage of Go code only, not of the assembly kernels: FuzzLevelKernels
+# shapes its inputs to reach their paths (level_test.go). FuzzDecProgGen
+# turns the fuzzer's bytes into a progressive stream (scan script, tables,
+# entropy-coded data; decode_proggen_test.go), which gets further into the
+# progressive decoder than mutations of a file do; FuzzXProgGen does the
+# same for the serial kernels of the extended decoder. The other targets
+# of the extended API: FuzzXProgKernel (the kernels against the core
+# loop), FuzzXBands (the final pass in bands against the core pass),
+# FuzzEncoder (the extended encoder against jpeg.Encode and a reference
+# encoder), and the public API's, jpegdec:FuzzDecoder (against
+# jpeg.Decode) and jpegenc:FuzzEncoder (against jpeg.Encode).
+FUZZ ?= FuzzCompatDecode FuzzDecCompatFast FuzzCompatEncode FuzzLevelKernels FuzzDecProgGen \
+	FuzzXProgKernel FuzzXProgGen FuzzXBands FuzzEncoder \
+	jpegdec:FuzzDecoder jpegenc:FuzzEncoder
 FUZZTIME ?= 60s
 FUZZFLAGS ?=
 fuzz:
-	@set -e; for f in $(FUZZ); do \
-		echo "== $$f"; \
-		$(GO) test -run '^$$' -fuzz "^$${f}\$$" -fuzztime $(FUZZTIME) $(FUZZFLAGS) ./internal/jpeg; \
+	@set -e; for t in $(FUZZ); do \
+		case $$t in \
+		*:*) p=./$${t%%:*}; f=$${t#*:};; \
+		*) p=./internal/jpeg; f=$$t;; \
+		esac; \
+		echo "== $$p $$f"; \
+		$(GO) test -run '^$$' -fuzz "^$${f}\$$" -fuzztime $(FUZZTIME) $(FUZZFLAGS) $$p; \
 	done
 
 # go test ./internal/jpeg once per JPEG_TURBO_LEVEL this machine supports
@@ -116,15 +130,16 @@ levels:
 		JPEG_TURBO_LEVEL=$$l $(GO) test -timeout $(TIMEOUT) $(TESTFLAGS) ./internal/jpeg; \
 	done
 
-# The tests of internal/... and jpeg/... built for amd64 and run under
-# Rosetta 2 on an Apple silicon Mac (G3, docs/extended-api.md §11), once
-# per x86 level that Rosetta runs: JPEG_TURBO_LEVEL=go and sse41; avx2,
-# which needs ROSETTA_ADVERTISE_AVX=1 (without it Rosetta reports no AVX
-# and the tests reject the level); and a GOAMD64=v3 build at the default
-# level (avx2 there), whose binary starts only with that variable.
-# AVX-512 and its extensions need a real machine (CI's levels job, when
-# its runner has them). On an amd64 machine the same commands run
-# natively. -short by default (about 20 s per level for internal/jpeg);
+# The tests of internal/..., jpeg/..., jpegdec/... and jpegenc/... built
+# for amd64 and run under Rosetta 2 on an Apple silicon Mac (G3,
+# docs/extended-api.md §11), once per x86 level that Rosetta runs:
+# JPEG_TURBO_LEVEL=go and sse41; avx2, which needs ROSETTA_ADVERTISE_AVX=1
+# (without it Rosetta reports no AVX and the tests reject the level); and
+# a GOAMD64=v3 build at the default level (avx2 there), whose binary
+# starts only with that variable. AVX-512 and its extensions need a real
+# machine (CI's levels job, when its runner has them). On an amd64
+# machine the same commands run natively. -short by default (about 20 s
+# per level for internal/jpeg);
 # TESTFLAGS adds to it, e.g. make rosetta TESTFLAGS=-short=false for the
 # full sweeps (several times longer under the translation). -count=1
 # because the test cache does not know ROSETTA_ADVERTISE_AVX, which
@@ -133,7 +148,7 @@ levels:
 # (internal/dct, internal/ycc), which saw no AVX. Rosetta's timings say
 # nothing about x86: this target is for correctness only.
 ROSETTAFLAGS ?= -short
-ROSETTAPKGS ?= ./internal/... ./jpeg/...
+ROSETTAPKGS ?= ./internal/... ./jpeg/... ./jpegdec/... ./jpegenc/...
 rosetta:
 	@set -e; for v in "JPEG_TURBO_LEVEL=go" "JPEG_TURBO_LEVEL=sse41" \
 		"JPEG_TURBO_LEVEL=avx2 ROSETTA_ADVERTISE_AVX=1" \
