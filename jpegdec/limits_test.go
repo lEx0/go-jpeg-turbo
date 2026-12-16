@@ -28,6 +28,7 @@ import (
 	"image"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -197,7 +198,8 @@ func TestLimits(t *testing.T) {
 
 // TestLimitsUntrusted checks that the limits stop a frame of 65535x65535
 // declared in a few bytes, at its SOF segment (MaxPixels) or at its first
-// SOS marker (MaxMemory), as a *LimitError.
+// SOS marker (MaxMemory), as a *LimitError, and that such a decode
+// allocates less than 1 KB (docs/extended-api.md §9, §13).
 func TestLimitsUntrusted(t *testing.T) {
 	for _, sof := range []byte{0xc0, 0xc2} {
 		b := []byte{0xff, 0xd8, 0xff, sof, 0x00, 0x11, 0x08, 0xff, 0xff, 0xff, 0xff, 0x03,
@@ -212,6 +214,23 @@ func TestLimitsUntrusted(t *testing.T) {
 			var le *jpegdec.LimitError
 			if !errors.As(err, &le) || le.Value <= le.Max || (le.Limit == "MaxPixels") != (l.MaxPixels != 0) {
 				t.Errorf("SOF %#x, %+v: %v", sof, l, err)
+			}
+			if raceEnabled {
+				continue
+			}
+			d, _ := jpegdec.NewDecoderBytes(b, &jpegdec.Options{Limits: l})
+			d.Decode() // The Decoder's own memory is not the decode's.
+			const runs = 100
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			for range runs {
+				if _, err := d.Decode(); !errors.Is(err, jpegdec.ErrLimit) {
+					t.Fatalf("SOF %#x, %+v: %v", sof, l, err)
+				}
+			}
+			runtime.ReadMemStats(&after)
+			if n := (after.TotalAlloc - before.TotalAlloc) / runs; n >= 1024 {
+				t.Errorf("SOF %#x, %+v: a decode allocates %d bytes", sof, l, n)
 			}
 		}
 	}

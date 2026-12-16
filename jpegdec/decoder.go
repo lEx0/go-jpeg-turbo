@@ -237,9 +237,10 @@ func (d *Decoder) DecodeIntoNativeContext(ctx context.Context, dst image.Image) 
 // are written to dst.Pix[:4*w*h] without being cleared first; otherwise a
 // new Pix is allocated. On success dst.Pix (keeping the capacity of
 // reused memory), dst.Rect = m.Bounds() and dst.Stride =
-// 4*m.Bounds().Dx() are set ((0, 0)-(w, h) and 4*w, or the zero rectangle
-// and 0 when w or h is 0, as image.NewNRGBA sets them) and dst is
-// returned; a nil dst gives a new image. On error dst's fields are
+// 4*m.Bounds().Dx() are set, as image.NewNRGBA(m.Bounds()) sets them:
+// (0, 0)-(w, h) and 4*w, or the zero rectangle and 0 when w or h is 0
+// (jpeg.Decode's image of an empty frame has the zero rectangle). Then dst
+// is returned; a nil dst gives a new image. On error dst's fields are
 // unchanged, but the bytes in cap(dst.Pix) may have been overwritten. Do
 // not pass a SubImage; dst must not be used by other goroutines during the
 // call.

@@ -56,10 +56,10 @@ var threadFiles = []string{
 // are and at zero (every stage that can go parallel does, even for tiny
 // images), a helper budget that is exhausted or holds 1 to 8 helpers, and
 // GOMAXPROCS from 1 to the number of CPUs. Every image must be
-// reflect.DeepEqual to jpeg.Decode's (C-D1, C-D2), every packed one
-// draw.Draw's, every error jpeg.Decode's, and no helper or goroutine may
-// outlive its call. Without -short the large inputs also go through the
-// package functions concurrently.
+// reflect.DeepEqual to jpeg.Decode's (C-D1), every packed one draw.Draw's
+// (C-D3), every error jpeg.Decode's, and no helper or goroutine may
+// outlive its subtest. TestConcurrent runs the package functions from
+// several goroutines at once.
 //
 // The matrix stays meaningful as the parallel stages land (track 1D):
 // until then UseThreads changes nothing, and the matrix checks that.

@@ -176,17 +176,24 @@ var pkgCalls = []pkgCall{
 // checks in turn, those of the reads included, with a reader that returns
 // small pieces: the call returns ctx.Err(), and r is not read once a
 // check has found ctx done; a ctx done on entry stops the call before r
-// is read at all.
+// is read at all. The checks are those of the reads (one on entry and one
+// before every Read) and those of the decode, as many as a Decoder's.
 func TestContextPackage(t *testing.T) {
 	data := readFile(t, "../testdata/video-001.q50.420.progressive.jpeg")
 	want := oracle(data)
+	d, _ := jpegdec.NewDecoderBytes(data, nil)
+	all := ctxiotest.NewCountdown(math.MaxInt64)
+	if _, err := d.DecodeContext(all); err != nil {
+		t.Fatal(err)
+	}
+	decodeChecks := all.Checks()
 	for _, c := range pkgCalls {
 		all := ctxiotest.NewCountdown(math.MaxInt64)
 		r := &ctxiotest.LateReader{R: ctxiotest.NewChunkReader(bytes.NewReader(data), 700, 7), Ctx: all.Context}
 		c.f(all, r, nil)
 		checks, reads := all.Checks(), r.Reads
-		if checks <= int64(reads) {
-			t.Errorf("%s: %d checks for %d reads", c.name, checks, reads)
+		if checks < 1+int64(reads)+decodeChecks {
+			t.Errorf("%s: %d checks for %d reads and a decode that checks %d times", c.name, checks, reads, decodeChecks)
 		}
 		for k := int64(0); k < checks; k++ {
 			ctx := ctxiotest.NewCountdown(k)

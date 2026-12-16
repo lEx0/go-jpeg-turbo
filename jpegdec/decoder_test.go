@@ -584,6 +584,19 @@ func TestInput(t *testing.T) {
 			t.Errorf("a decode after a failed Reset: %v, want %v", r, readErr)
 		}
 	}
+	// A done ctx comes first, before Reset's error.
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, r := range []result{
+		call(func() (image.Image, error) { return d.DecodeContext(done) }),
+		call(func() (image.Image, error) { return d.DecodeIntoNativeContext(done, nil) }),
+		call(func() (*image.NRGBA, error) { return d.DecodeIntoContext(done, nil) }),
+		call(func() (*image.RGBA, error) { return d.DecodeIntoRGBAContext(done, nil) }),
+	} {
+		if r.err != context.Canceled || r.img != nil {
+			t.Errorf("a decode with a done ctx after a failed Reset: %v, want %v", r, context.Canceled)
+		}
+	}
 	// The options stay: MaxPixels 100.
 	d.ResetBytes(data)
 	if _, err := d.Decode(); !errors.Is(err, jpegdec.ErrLimit) {
