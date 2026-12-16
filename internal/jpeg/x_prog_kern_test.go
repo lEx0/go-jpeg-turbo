@@ -115,9 +115,14 @@ func TestSelectZero(t *testing.T) {
 	}
 }
 
-// xRefineStats counts the blocks that xRefineCase compared.
+// xRefineStats counts the blocks that xRefineCase compared: those decoded
+// and given up, those that start with symbols, and those inside an EOB
+// run whose correction bits the reader held on entry or did not (then the
+// correction loop loads more).
 type xRefineStats struct {
 	blocks, accepted, declined int
+	symbols                    int
+	inRunHeld, inRunLoad       int
 }
 
 // xRefineCase runs xBlockACRefine and decBlockACRefine side by side on one
@@ -129,7 +134,9 @@ type xRefineStats struct {
 // both must have given the same result, consumed the same bits, made the
 // same block, mask and EOB run, and a block that one gives up must be
 // back to what it was. A block given up goes through the exact path, as
-// in the scan loop, so that the next blocks start in step.
+// in the scan loop, so that the next blocks start in step. Dense blocks
+// (up to all 63 coefficients non-zero), short streams and readers that
+// hold few bits make the correction loops load, and fail.
 func xRefineCase(tb testing.TB, rng *rand.Rand, st *xRefineStats) {
 	tb.Helper()
 	zigStart := uint(1 + rng.Intn(63))
@@ -201,6 +208,17 @@ func xRefineCase(tb testing.TB, rng *rand.Rand, st *xRefineStats) {
 		if rng.Intn(2) == 0 {
 			pO, pX = &nzO, &nzX
 		}
+		if st != nil {
+			band := (^uint64(0) >> (63 - zigEnd)) &^ (1<<zigStart - 1)
+			switch {
+			case dO.eobRun == 0:
+				st.symbols++
+			case uint(mathbits.OnesCount64(nzO&band)) <= brO.nbits:
+				st.inRunHeld++
+			default:
+				st.inRunLoad++
+			}
+		}
 		okO := dO.decBlockACRefine(&brO, &bO, acH, zigStart, zigEnd, delta, pO)
 		okX := xBlockACRefine(dX, &brX, &bX, acH, zigStart, zigEnd, delta, pX)
 		where := func() string {
@@ -230,6 +248,11 @@ func xRefineCase(tb testing.TB, rng *rand.Rand, st *xRefineStats) {
 			}
 		}
 		if okX {
+			// The EOB runs of the random tables are long; end some, as a
+			// new scan would, so that more blocks start with symbols.
+			if dO.eobRun != 0 && rng.Intn(3) == 0 {
+				dO.eobRun, dX.eobRun = 0, 0
+			}
 			continue
 		}
 		// The scan loop's hand-over to the exact path; the same code on
@@ -250,18 +273,21 @@ func xRefineCase(tb testing.TB, rng *rand.Rand, st *xRefineStats) {
 
 // TestXBlockACRefine is C-D2 at block level for xBlockACRefine (D3a).
 func TestXBlockACRefine(t *testing.T) {
-	n := 30000
+	n := 60000
 	if testing.Short() {
-		n = 3000
+		n = 6000
 	}
 	rng := rand.New(rand.NewSource(5))
 	var st xRefineStats
 	for i := 0; i < n; i++ {
 		xRefineCase(t, rng, &st)
 	}
-	t.Logf("%d blocks compared: %d decoded, %d given up", st.blocks, st.accepted, st.declined)
-	if st.accepted < st.blocks/4 || st.declined < st.blocks/100 {
-		t.Errorf("%d of %d blocks decoded and %d given up: the cases miss one of the paths", st.accepted, st.blocks, st.declined)
+	t.Logf("%d blocks compared: %d decoded, %d given up; %d start with symbols; in an EOB run, %d with their bits held, %d without",
+		st.blocks, st.accepted, st.declined, st.symbols, st.inRunHeld, st.inRunLoad)
+	if st.accepted < st.blocks/4 || st.declined < st.blocks/100 || st.symbols < st.blocks/4 ||
+		st.inRunHeld < st.blocks/20 || st.inRunLoad < st.blocks/200 {
+		t.Errorf("%d of %d blocks decoded, %d given up, %d start with symbols, %d and %d in an EOB run: the cases miss one of the paths",
+			st.accepted, st.blocks, st.declined, st.symbols, st.inRunHeld, st.inRunLoad)
 	}
 }
 
