@@ -1,4 +1,4 @@
-.PHONY: test test-purego race vet vet-ports cover bench bench-compare fuzz levels rosetta
+.PHONY: test test-purego race vet vet-ports cover bench bench-compare fuzz levels rosetta gates
 
 GO ?= go
 
@@ -29,14 +29,14 @@ race:
 
 # go vet (asmdecl included) of the default and purego builds, and of both
 # the amd64 and the arm64 assembly whatever the host is. Also the example
-# programs and _tools/gencorpus (which regenerates testdata/corpus), which
-# ./... skips because their directories start with "_"; the
-# ignore-tagged internal/cpuinfo/levels.go, which make levels runs (a
-# file, so in a go vet of its own); and the benchmarks module, which
-# ./... does not reach either. All of them use the package's API, and
-# the benchmarks and levels.go reach into internal/.
+# programs, _tools/gencorpus (which regenerates testdata/corpus) and
+# _tools/gates (make gates), which ./... skips because their directories
+# start with "_"; the ignore-tagged internal/cpuinfo/levels.go, which make
+# levels runs (a file, so in a go vet of its own); and the benchmarks
+# module, which ./... does not reach either. All of them use the
+# package's API, and the benchmarks and levels.go reach into internal/.
 EXAMPLES ?= ./_examples/decode ./_examples/encode ./_examples/batch
-TOOLS ?= ./_tools/gencorpus
+TOOLS ?= ./_tools/gencorpus ./_tools/gates
 vet:
 	$(GO) vet ./... $(EXAMPLES) $(TOOLS)
 	$(GO) vet internal/cpuinfo/levels.go
@@ -136,3 +136,22 @@ rosetta:
 		echo "== GOARCH=amd64 $$v"; \
 		env GOARCH=amd64 $$v $(GO) test -count=1 -timeout $(TIMEOUT) $(ROSETTAFLAGS) $(TESTFLAGS) $(ROSETTAPKGS); \
 	done
+
+# The drop-in gates of docs/extended-api.md §11 (go run ./_tools/gates;
+# its doc comment has the details): G1, the machine code and the -m=2
+# decisions of the hot functions of the codec against GATESBASE, for
+# arm64 and amd64 at GOAMD64=v1 and v3 (cross-compiled); G4, the size of
+# the decoder; G5, no code of the extended API in a program that uses
+# package jpeg alone, and its size (without the padding of the segments
+# to pages) against the same program built at GATESBASE; G6 and G7, their
+# tests. GATESBASE is checked out with git worktree add under a temporary
+# directory and removed afterwards. It is the last commit before phase 0
+# of the extended API until phase 0 is merged, and then its merge commit.
+# GATESFLAGS passes flags and gate names, e.g. make gates
+# GATESFLAGS='-keep -work /tmp/gates g1'. Not here: G2 (benchstat of the
+# codec's benchmarks against the base, on a quiet machine) and G3 (the
+# test targets above and make rosetta).
+GATESBASE ?= 435f5e4
+GATESFLAGS ?=
+gates:
+	$(GO) run ./_tools/gates -go $(GO) -base $(GATESBASE) $(GATESFLAGS)
