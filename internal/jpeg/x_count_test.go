@@ -30,10 +30,11 @@ import (
 
 // xCounterNames names the counters in test messages and benchmark output.
 var xCounterNames = [xNumCounters]string{
-	xCntSeqCore:   "seqCore",
-	xCntProgCore:  "progCore",
-	xCntReconCore: "reconCore",
-	xCntHelpers:   "helpers",
+	xCntSeqCore:    "seqCore",
+	xCntProgCore:   "progCore",
+	xCntReconCore:  "reconCore",
+	xCntReconBands: "reconBands",
+	xCntHelpers:    "helpers",
 }
 
 // snapshot returns the counts.

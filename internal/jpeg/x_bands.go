@@ -22,24 +22,121 @@
 package jpeg
 
 // Track 1D of docs/extended-api.md: the parallel-for of the extended
-// decoder (parallel, parallelRows), on the process-wide helper budget of
-// internal/workers.
+// decoder (parallel, parallelRows), and on it the final pass of a
+// progressive frame in bands of block rows (D2, §8.2), with UseThreads.
+//
+// The final pass is reconstructProgressiveImage (scan.go) split into items
+// of one component and xBandRows block rows each. Every block is a pure
+// function of its coefficients and of the component's quantization table,
+// the decQuant of EOI, which nothing changes while the pass runs; it is
+// written by the same kernel (dct.DequantIDCTStore) to the same pixels as
+// in the core pass, and no two blocks share a pixel or a coefficient. So
+// the image is the core pass's whatever the items' order, the helpers and
+// the schedule. Flex frames, whose blocks the core writes through
+// reconstructBlock's expansion, stay with the core pass: they are rare,
+// and the spec keeps them serial.
 
 import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lEx0/go-jpeg-turbo/internal/dct"
 	"github.com/lEx0/go-jpeg-turbo/internal/workers"
 )
 
-// reconstructBands runs the final pass of a progressive frame, in bands of
-// xBandRows block rows on helpers when it is large enough (track 1D, D2 of
-// docs/extended-api.md §8.2), else as the core does.
-//
-// Stub: the core pass.
+// xReconBlockCost is the estimated time of dct.DequantIDCTStore for one
+// block in the final pass, the unit of the pass's estimate that
+// xBandsMinRecon and parallel's thresholds compare. It is a size, not a
+// threshold (the tests leave it): about what the core pass takes per
+// block on the M5 Pro with the NEON kernel. Slower kernels (purego, older
+// x86) make the estimate low, so that they fan out a little later than
+// they could.
+const xReconBlockCost = 16 * time.Nanosecond
+
+// reconstructBands runs the final pass of a progressive frame (called by
+// the reconstruct hook, H7): with useThreads, outside flex mode, and when
+// the pass's estimated time reaches xBandsMinRecon, in items of xBandRows
+// block rows of a component on parallel; otherwise the core pass. Either
+// way the image is the core pass's (see the top of the file), and so is
+// the error: the only one the core pass can return, for a component
+// without a plane, comes before any block here and after the earlier
+// components' blocks there, and an error discards the image.
 func (x *extState) reconstructBands(d *decoder) error {
-	x.counts.add(xCntReconCore)
-	return d.reconstructProgressiveImage()
+	if !x.useThreads || d.flex {
+		x.counts.add(xCntReconCore)
+		return d.reconstructProgressiveImage()
+	}
+	// first[c] is the first item of component c, bands[c] its number of
+	// items; blocks counts the blocks of the pass, for the estimate.
+	var first, bands [maxComponents]int
+	n, blocks := 0, 0
+	for c := 0; c < d.nComp; c++ {
+		if d.progCoeffs[c] == nil {
+			continue // Never scanned: its plane stays as allocated, as in the core.
+		}
+		if _, _, ok := d.decPlane(c); !ok {
+			return UnsupportedError("too many components")
+		}
+		rows, cols := xReconGrid(d, c)
+		first[c], bands[c] = n, (rows+xBandRows-1)/xBandRows
+		n += bands[c]
+		blocks += rows * cols
+	}
+	cost := time.Duration(blocks) * xReconBlockCost
+	if cost < xBandsMinRecon {
+		x.counts.add(xCntReconCore)
+		return d.reconstructProgressiveImage()
+	}
+	x.counts.add(xCntReconBands)
+	x.parallel(n, cost, func(i int) {
+		c := 0
+		for bands[c] == 0 || i >= first[c]+bands[c] {
+			c++
+		}
+		by0 := (i - first[c]) * xBandRows
+		xReconRows(d, c, by0, by0+xBandRows)
+	})
+	return nil
+}
+
+// xReconGrid returns the block rows and columns of component c that the
+// final pass reconstructs: those with by*v < height and bx*h < width, in
+// reconstructProgressiveImage's terms.
+//
+// It and xReconRows are functions, not methods of decoder: the type data
+// of *decoder, which every program that decodes links, lists the names of
+// all its methods, so that the drop-in programs would carry their names,
+// though not their code, and differ from the base's (G5).
+func xReconGrid(d *decoder, c int) (rows, cols int) {
+	v := 8 * d.maxV / d.comp[c].v
+	h := 8 * d.maxH / d.comp[c].h
+	return (d.height + v - 1) / v, (d.width + h - 1) / h
+}
+
+// xReconRows reconstructs the block rows [by0, by1) of component c (rows
+// past the grid of xReconGrid are skipped): reconstructProgressiveImage's
+// loop for one component outside flex mode, restricted to those rows, with
+// the same kernel, table and destination per block. The caller has
+// checked that the component has coefficients and a plane.
+//
+// It is a copy of that loop: a change to reconstructProgressiveImage must
+// reach it, which TestXBandsForkSentinel enforces.
+func xReconRows(d *decoder, c, by0, by1 int) {
+	// The mxx, by and bx variables have the same meaning as in the
+	// processSOS method.
+	mxx := (d.width + 8*d.maxH - 1) / (8 * d.maxH)
+	v := 8 * d.maxV / d.comp[c].v
+	h := 8 * d.maxH / d.comp[c].h
+	stride := mxx * d.comp[c].h
+	qt := &d.decQuant[d.comp[c].tq]
+	pix, pixStride, _ := d.decPlane(c)
+	coeffs := d.progCoeffs[c]
+	for by := by0; by < by1 && by*v < d.height; by++ {
+		row := coeffs[by*stride:]
+		for bx := 0; bx*h < d.width; bx++ {
+			dct.DequantIDCTStore((*dct.Block)(&row[bx]), qt, pix[8*(by*pixStride+bx):], pixStride)
+		}
+	}
 }
 
 // parallel calls item(i) for every i in [0, n) and returns when all calls

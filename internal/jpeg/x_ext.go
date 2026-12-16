@@ -114,6 +114,14 @@ type extState struct {
 
 	// xDecState is the state of XDecoder's calls (x_decoder.go).
 	xDecState
+
+	// useThreads lets the stages borrow helpers from the process-wide
+	// budget (internal/workers): it is Options.UseThreads of jpegdec,
+	// which track 1A copies here before each decode. Without it every
+	// stage runs on the caller. The final pass in bands (x_bands.go) reads
+	// it; the other stages of docs/extended-api.md §5.3 and §8 take it
+	// from here as well.
+	useThreads bool
 }
 
 // sof checks the frame (H2): XLimits.MaxPixels, and the sampling factors
