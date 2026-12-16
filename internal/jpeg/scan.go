@@ -222,13 +222,24 @@ func (d *decoder) processSOS(n int) error {
 	mxx := (d.width + 8*d.maxH - 1) / (8 * d.maxH)
 	myy := (d.height + 8*d.maxV - 1) / (8 * d.maxV)
 	if d.img1 == nil && d.img3 == nil {
-		d.makeImg(mxx, myy)
+		if d.ext != nil {
+			if err := d.ext.makeImg(d, mxx, myy); err != nil {
+				return err
+			}
+		} else {
+			d.makeImg(mxx, myy)
+		}
 	}
 	if d.progressive {
 		for i := 0; i < nComp; i++ {
 			compIndex := scan[i].compIndex
 			if d.progCoeffs[compIndex] == nil {
-				d.progCoeffs[compIndex] = make([]block, mxx*myy*d.comp[compIndex].h*d.comp[compIndex].v)
+				nBlocks := mxx * myy * d.comp[compIndex].h * d.comp[compIndex].v
+				if d.ext != nil {
+					d.progCoeffs[compIndex] = d.ext.coeffs(d, int(compIndex), nBlocks)
+				} else {
+					d.progCoeffs[compIndex] = make([]block, nBlocks)
+				}
 			}
 		}
 	}
@@ -238,6 +249,15 @@ func (d *decoder) processSOS(n int) error {
 		d.eobRun = 0
 	} else if d.eobRun != 0 {
 		d.decKeptEOBRun = true
+	}
+	if d.ext != nil {
+		// The scan goes by value: a pointer to scan or to a struct on this
+		// stack would escape through the interface call, and processSOS
+		// would allocate on every scan of every decode, Decode's included.
+		return d.ext.scan(d, xScan{
+			nComp: nComp, comps: scan, mxx: mxx, myy: myy,
+			zigStart: zigStart, zigEnd: zigEnd, ah: ah, al: al,
+		})
 	}
 	if !d.progressive {
 		return d.decScanSeq(nComp, &scan, mxx, myy)

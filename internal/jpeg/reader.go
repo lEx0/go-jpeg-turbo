@@ -195,6 +195,16 @@ type decoder struct {
 	// only case where keeping it changes anything.
 	decKeepEOBRun bool
 	decKeptEOBRun bool
+
+	// ext holds the hooks of the extended decoder (x_ext.go), or nil, as
+	// it always is for Decode and DecodeConfig. The core calls them only
+	// through this interface, and only NewXDecoder converts its type to
+	// it, so that programs that do not use the extended decoder link none
+	// of its code (a call through a concrete type would keep it even when
+	// the pointer is always nil). It is the last field so that adding it
+	// moved no other field: the offsets in the code of the decoding loops
+	// stay what they were.
+	ext xHooks
 }
 
 // fill fills up the d.bytes.buf buffer from the underlying io.Reader. It
@@ -662,6 +672,9 @@ func (d *decoder) decode(r io.Reader, configOnly bool) (image.Image, error) {
 			d.baseline = marker == sof0Marker
 			d.progressive = marker == sof2Marker
 			err = d.processSOF(n)
+			if err == nil && d.ext != nil {
+				err = d.ext.sof(d)
+			}
 			if configOnly && d.jfif {
 				return nil, err
 			}
@@ -680,6 +693,11 @@ func (d *decoder) decode(r io.Reader, configOnly bool) (image.Image, error) {
 		case sosMarker:
 			if configOnly {
 				return nil, nil
+			}
+			if d.ext != nil {
+				if stop, err := d.ext.sos(d); stop || err != nil {
+					return nil, err
+				}
 			}
 			err = d.processSOS(n)
 		case driMarker:
@@ -707,9 +725,16 @@ func (d *decoder) decode(r io.Reader, configOnly bool) (image.Image, error) {
 	}
 
 	if d.progressive {
-		if err := d.reconstructProgressiveImage(); err != nil {
+		if d.ext != nil {
+			if err := d.ext.reconstruct(d); err != nil {
+				return nil, err
+			}
+		} else if err := d.reconstructProgressiveImage(); err != nil {
 			return nil, err
 		}
+	}
+	if d.ext != nil {
+		return d.ext.output(d)
 	}
 	if d.img1 != nil {
 		return d.img1, nil
