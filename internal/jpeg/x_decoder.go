@@ -34,11 +34,12 @@ import (
 	"unsafe"
 )
 
-// XContext is the part of a context.Context that a decode uses; package
-// jpegdec passes its context.Context. Package jpeg does not import package
-// context (nor internal/ctxio, which does): the import would link
-// context's initialization into every program that uses package jpeg
-// (G5), with nothing of this file reachable there.
+// XContext is the part of a context.Context that a decode or an encode
+// uses; packages jpegdec and jpegenc pass their context.Context. Package
+// jpeg does not import package context (nor internal/ctxio, which does):
+// the import would link context's initialization into every program that
+// uses package jpeg (G5), with nothing of the extended code reachable
+// there.
 type XContext interface {
 	Done() <-chan struct{}
 	Err() error
