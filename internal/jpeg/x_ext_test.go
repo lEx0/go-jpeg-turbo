@@ -31,6 +31,7 @@ import (
 	"math/rand"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,16 +116,30 @@ func TestXStubsNeutral(t *testing.T) {
 	}
 
 	// Inputs that end before or without an image: no SOI, no frame, no
-	// scan ("missing SOS marker" comes from the output hook).
+	// scan ("missing SOS marker" comes from the output hook), and a scan
+	// before the frame ("missing SOF marker", which the sos hook (H3)
+	// must give before it reads the frame: decoder.layout would divide by
+	// zero), alone and after a Huffman table.
+	sos := []byte{0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00}
+	dht := append([]byte{0xff, 0xc4, 0x00, 0x14, 0x00, 0x01}, make([]byte, 16)...)
+	soi, eoi := []byte{0xff, 0xd8}, []byte{0xff, 0xd9}
 	for _, in := range []struct {
 		name string
 		data []byte
+		err  error // Decode's error, where the input is there for it
 	}{
-		{"empty", nil},
-		{"SOI", []byte{0xff, 0xd8}},
-		{"SOI EOI", []byte{0xff, 0xd8, 0xff, 0xd9}},
-		{"no SOI", []byte{0xff, 0xd9}},
+		{"empty", nil, nil},
+		{"SOI", soi, nil},
+		{"SOI EOI", slices.Concat(soi, eoi), nil},
+		{"no SOI", eoi, nil},
+		{"SOS before SOF", slices.Concat(soi, sos, eoi), FormatError("missing SOF marker")},
+		{"DHT SOS before SOF", slices.Concat(soi, dht, sos, eoi), FormatError("missing SOF marker")},
 	} {
+		if in.err != nil {
+			if _, err := Decode(bytes.NewReader(in.data)); err != in.err {
+				t.Errorf("%s: Decode error %v, want %v", in.name, err, in.err)
+			}
+		}
 		xCheckDecode(t, x, in.name, in.data)
 	}
 

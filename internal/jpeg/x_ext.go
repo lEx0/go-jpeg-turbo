@@ -62,7 +62,12 @@ type xHooks interface {
 	sof(d *decoder) error
 	// sos runs at every SOS marker before processSOS reads the segment
 	// (H3). stop ends the decode, with err as its error and no image:
-	// GetFeatures stops at the first SOS marker.
+	// GetFeatures stops at the first SOS marker. The marker may come
+	// before any SOF (d.nComp == 0): a hook that stops, or reads the
+	// frame, must first return FormatError("missing SOF marker") then,
+	// as processSOS and DecodeConfig do, before it computes the MCU
+	// counts or calls decoder.layout, which divide by the sampling
+	// factors (zero before a frame).
 	sos(d *decoder) (stop bool, err error)
 	// makeImg allocates the image in place of decoder.makeImg (H4), when
 	// the first scan has passed processSOS's checks.
@@ -114,9 +119,11 @@ func (x *extState) sof(d *decoder) error {
 	return nil
 }
 
-// sos is the header stop (H3). Stub: it never stops; track 1A stops at the
-// first SOS marker for GetFeatures, which takes the frame's flex mode and
-// ratio from decoder.layout.
+// sos is the header stop (H3). Stub: it never stops, so processSOS reports
+// an SOS marker before the frame. Track 1A stops at the first SOS marker
+// for GetFeatures, which takes the frame's flex mode and ratio from
+// decoder.layout; it must return FormatError("missing SOF marker") first
+// when d.nComp == 0 (see xHooks.sos).
 func (x *extState) sos(d *decoder) (stop bool, err error) {
 	return false, nil
 }

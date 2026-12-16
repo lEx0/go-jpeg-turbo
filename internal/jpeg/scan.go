@@ -50,7 +50,9 @@ type imgLayout struct {
 // needs the shape before makeImg runs, or in place of it: the extended
 // decoder reports flex mode and the ratio at the first SOS marker (d.flex
 // is set only by makeImg, after that) and places its planes in memory
-// that it keeps between decodes.
+// that it keeps between decodes. d must hold a frame that processSOF
+// accepted (d.nComp != 0): before one, the sampling factors are zero and
+// layout divides by them.
 func (d *decoder) layout(mxx, myy int) imgLayout {
 	if d.nComp == 1 {
 		return imgLayout{w: 8 * mxx, h: 8 * myy}
