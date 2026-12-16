@@ -144,8 +144,8 @@ func TestXStubsNeutral(t *testing.T) {
 	}
 
 	// The scan and reconstruct hooks ran: the core loops through the
-	// stubs.
-	for _, k := range []xCounter{xCntSeqCore, xCntProgCore, xCntReconCore} {
+	// stubs, and the serial kernels of the progressive scans.
+	for _, k := range []xCounter{xCntSeqCore, xCntProgKern, xCntReconCore} {
 		if counts[k].Load() == 0 {
 			t.Errorf("counter %s is 0: the hooks did not run (%v)", xCounterNames[k], &counts)
 		}
@@ -256,8 +256,8 @@ func TestXDecoderSize(t *testing.T) {
 }
 
 // TestXKnobs decodes xNeutralFiles with each stage turned off, and every
-// threshold at 0: the results stay Decode's, and the scans still reach
-// the core loops.
+// threshold at 0: the results stay Decode's, and the scans reach the
+// stages that the knobs leave on.
 func TestXKnobs(t *testing.T) {
 	xZeroThresholds(t)
 	saved := xKnobs
@@ -286,7 +286,11 @@ func TestXKnobs(t *testing.T) {
 			data := readFile(t, f)
 			xCheckDecode(t, x, k.name+"/"+filepath.Base(f), data)
 			if x.d.progressive {
-				want[xCntProgCore] += uint64(x.d.nScans)
+				if xKnobs.noProgKern {
+					want[xCntProgCore] += uint64(x.d.nScans)
+				} else {
+					want[xCntProgKern] += uint64(x.d.nScans)
+				}
 				want[xCntReconCore]++
 			} else {
 				want[xCntSeqCore] += uint64(x.d.nScans)

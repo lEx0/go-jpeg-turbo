@@ -32,6 +32,7 @@ import (
 var xCounterNames = [xNumCounters]string{
 	xCntSeqCore:    "seqCore",
 	xCntProgCore:   "progCore",
+	xCntProgKern:   "progKern",
 	xCntReconCore:  "reconCore",
 	xCntReconBands: "reconBands",
 	xCntHelpers:    "helpers",
@@ -85,7 +86,7 @@ func TestXCounts(t *testing.T) {
 		name := filepath.Base(tc.file)
 		var want [xNumCounters]uint64
 		if tc.progressive {
-			want[xCntProgCore] = uint64(tc.scans)
+			want[xCntProgKern] = uint64(tc.scans)
 			want[xCntReconCore] = 1
 		} else {
 			want[xCntSeqCore] = uint64(tc.scans)

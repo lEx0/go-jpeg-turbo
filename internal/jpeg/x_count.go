@@ -39,6 +39,9 @@ const (
 	// xCntProgCore counts progressive scans decoded by the core loop
 	// (decScanProg).
 	xCntProgCore
+	// xCntProgKern counts progressive scans decoded by the serial kernels
+	// of x_prog_kern.go (xScanProg).
+	xCntProgKern
 	// xCntReconCore counts progressive final passes run by the core
 	// (reconstructProgressiveImage).
 	xCntReconCore
