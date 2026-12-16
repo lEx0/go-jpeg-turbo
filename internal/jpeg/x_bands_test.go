@@ -30,7 +30,9 @@ package jpeg
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"math"
 	"math/rand"
 	"path/filepath"
 	"runtime"
@@ -39,6 +41,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lEx0/go-jpeg-turbo/internal/ctxio/ctxiotest"
 	"github.com/lEx0/go-jpeg-turbo/internal/workers/workerstest"
 )
 
@@ -366,6 +369,76 @@ func TestXBandsThreshold(t *testing.T) {
 	}
 	if after := counts.snapshot(); after[xCntReconCore] != before[xCntReconCore]+1 || after[xCntReconBands] != before[xCntReconBands] {
 		t.Errorf("flex: counts %v, want the core pass", counts)
+	}
+}
+
+// TestXBandsCancel is C-D5 for the bands (docs/extended-api.md §9): with
+// UseThreads at thresholds 0, every item of the final pass polls the
+// call's context once, on top of the polls of a serial decode; a context
+// done at any poll, those of the items included, gives its error itself
+// and no image, with helpers and without; a live one gives Decode's
+// result. No helper outlives a call.
+func TestXBandsCancel(t *testing.T) {
+	workerstest.CheckNoLeak(t)
+	xBandsSetUp(t)
+	xZeroThresholds(t)
+	files := []string{
+		"../../testdata/bench/photo-960x1280-q85-420-prog.jpg",
+		"../../testdata/video-005.gray.q50.2x2.progressive.jpeg",
+		"../../testdata/corpus/photo17x15_rgbprog.jpeg",
+		"../../testdata/corpus/video001cmyk_scans21.jpeg",
+	}
+	for _, b := range []struct {
+		limit     int
+		exhausted bool
+	}{{2, true}, {3, false}} {
+		name := fmt.Sprintf("budget%d", b.limit)
+		if b.exhausted {
+			name = "exhausted"
+		}
+		t.Run(name, func(t *testing.T) {
+			workerstest.SetBudget(t, b.limit, b.exhausted)
+			x, counts := xBandsDecoder()
+			for _, f := range files {
+				data := readFile(t, f)
+				want := decodeOurs(bytes.NewReader(data))
+				name := filepath.Base(f)
+				x.ResetBytes(data)
+				live := ctxiotest.NewCountdown(math.MaxInt64)
+				x.SetUseThreads(false)
+				xCallCtx(live, x, xModeNew, nil)
+				serial := live.Checks()
+				x.SetUseThreads(true)
+				live = ctxiotest.NewCountdown(math.MaxInt64)
+				before := counts.snapshot()
+				if d := diffDecode(xCallCtx(live, x, xModeNew, nil), want); d != "" {
+					t.Fatalf("%s: live ctx: %s", name, d)
+				}
+				polls := live.Checks()
+				if bands := counts.snapshot()[xCntReconBands] - before[xCntReconBands]; bands != 1 {
+					t.Fatalf("%s: %d passes in bands, want 1", name, bands)
+				}
+				items := int64(xBandsItems(&x.d))
+				if polls != serial+items {
+					t.Errorf("%s: %d polls in bands, want the serial decode's %d and one per item, %d", name, polls, serial, items)
+				}
+				// -short: every 24th poll of the reads, and every poll of
+				// the items, the last ones.
+				step := int64(1)
+				if testing.Short() {
+					step = max(1, polls/24)
+				}
+				for k := range polls {
+					if k%step != 0 && k < polls-items {
+						continue
+					}
+					got := xCallCtx(ctxiotest.NewCountdown(k), x, xModeNew, nil)
+					if got.err != context.Canceled || got.img != nil || got.panic != nil {
+						t.Errorf("%s: done at poll %d of %d: %v", name, k+1, polls, got)
+					}
+				}
+			}
+		})
 	}
 }
 

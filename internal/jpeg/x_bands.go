@@ -61,7 +61,9 @@ const xReconBlockCost = 16 * time.Nanosecond
 // way the image is the core pass's (see the top of the file), and so is
 // the error: the only one the core pass can return, for a component
 // without a plane, comes before any block here and after the earlier
-// components' blocks there, and an error discards the image.
+// components' blocks there, and an error discards the image. In bands it
+// polls the call's context at each item, and returns its error if one of
+// them saw it done (xStop).
 func (x *extState) reconstructBands(d *decoder) error {
 	if !x.useThreads || d.flex {
 		x.counts.add(xCntReconCore)
@@ -89,7 +91,11 @@ func (x *extState) reconstructBands(d *decoder) error {
 		return d.reconstructProgressiveImage()
 	}
 	x.counts.add(xCntReconBands)
+	stop := xStop{ctx: x.src.ctx}
 	x.parallel(n, cost, func(i int) {
+		if stop.stopped() {
+			return
+		}
 		c := 0
 		for bands[c] == 0 || i >= first[c]+bands[c] {
 			c++
@@ -97,7 +103,51 @@ func (x *extState) reconstructBands(d *decoder) error {
 		by0 := (i - first[c]) * xBandRows
 		xReconRows(d, c, by0, by0+xBandRows)
 	})
-	return nil
+	return x.cancelled(&stop)
+}
+
+// xStop is the cancellation of one run of parallel: each item polls the
+// call's context when it is claimed (docs/extended-api.md §9, per band
+// claim), and once an item has seen the context done the later ones skip
+// their work without polling it again. After parallel the caller returns
+// extState.cancelled's error, so that the call returns ctx.Err() itself.
+// A nil ctx (no context, or one that cannot be done) is never polled.
+type xStop struct {
+	ctx  XContext
+	done atomic.Bool
+	// err is the error of the first item that saw ctx done: written once
+	// by that item, read by the caller after parallel has returned, which
+	// orders the write before the read.
+	err error
+}
+
+// stopped reports whether the item that calls it must skip its work: the
+// context is done, now or at an earlier item's poll.
+func (s *xStop) stopped() bool {
+	if s.ctx == nil {
+		return false
+	}
+	if s.done.Load() {
+		return true
+	}
+	if err := s.ctx.Err(); err != nil {
+		if s.done.CompareAndSwap(false, true) {
+			s.err = err
+		}
+		return true
+	}
+	return false
+}
+
+// cancelled returns the error of a run of parallel that s stopped, nil if
+// every item did its work. It records the error as the reader's polls do
+// (xSliceReader.err), so that the call returns it whatever the core makes
+// of the decode's failure.
+func (x *extState) cancelled(s *xStop) error {
+	if s.err != nil {
+		x.src.err = s.err
+	}
+	return s.err
 }
 
 // xReconGrid returns the block rows and columns of component c that the
@@ -157,7 +207,7 @@ func xReconRows(d *decoder, c, by0, by1 int) {
 //
 // Cancellation is the items' business: an item that sees a cancelled
 // context returns at once, and the caller checks the context after
-// parallel. A panic of an item (or a runtime.Goexit) stops the other
+// parallel (xStop). A panic of an item (or a runtime.Goexit) stops the other
 // workers from claiming further items; parallel waits for every helper,
 // then re-raises it on the caller: the caller's own panic as it is, a
 // helper's as the *workers.PanicError that workers.Task.Wait raises. No
