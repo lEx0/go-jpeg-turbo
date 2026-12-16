@@ -146,13 +146,19 @@ var (
 // true. Where the C code would index outside an array, GenOptimalTable
 // returns ErrUndefined: a length-limiting step or the pseudo-symbol's
 // removal that finds no shorter code (bits[-1]), and a symbol whose code
-// would land past huffval[255]. These need lengths that a merge of at most
-// 257 leaves does not seem to produce (the tests found no such histogram);
-// the guards only keep the port from panicking where C is undefined.
+// would land past huffval[255]. The removal reads bits[-1] when every
+// counter is zero, which the UINT8 counters below allow: 255 real symbols
+// with equal counts and the pseudo-symbol make a complete tree of 256
+// leaves of length 8, and bits[8] wraps to 0. The other two spots need
+// lengths that no merge of up to 257 leaves has produced in the tests. The
+// guards only keep the port from panicking where C is undefined.
 //
 // One more C detail is kept on purpose: the per-length counters are UINT8,
-// so 256 symbols of one length wrap to 0. That needs 256 real symbols, which
-// no JPEG table has; TestGenUint8Wrap shows the result.
+// so 256 symbols of one length wrap to 0. That needs 255 or 256 real
+// symbols, which no JPEG table has (at most 176): with 256 the table ends
+// up with no codes, with 255 equal counts C reads bits[-1] (ErrUndefined
+// here). TestGenUint8Wrap shows both. Up to 254 real symbols, 255 leaves
+// cannot fill a length to 256.
 func GenOptimalTable(freq [257]int64) (t Table, st Stats, err error) {
 	var (
 		// bits[k] = # of symbols with code length k. The C array has

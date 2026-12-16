@@ -388,12 +388,16 @@ func TestGenClenOverflow(t *testing.T) {
 	}
 }
 
-// TestGenUint8Wrap shows the C code's UINT8 bits[] counters at work: 256
+// TestGenUint8Wrap shows the C code's UINT8 bits[] counters at work. 256
 // symbols with one code length make bits[9] wrap to 0, and the table ends
-// up with no codes at all. libjpeg would then fail with
-// JERR_HUFF_MISSING_CODE. No JPEG table has 256 real symbols (at most 176),
-// so an encoder never meets this; the port reproduces it, and the
-// generator of the encoder must not be tested on such histograms.
+// up with no codes at all; libjpeg would then fail with
+// JERR_HUFF_MISSING_CODE. 255 symbols with equal counts and the
+// pseudo-symbol make a complete tree of 256 leaves of length 8: bits[8]
+// wraps to 0, every counter is zero, and the search for the longest length
+// before the pseudo-symbol's removal reads bits[-1] in C (ErrUndefined).
+// No JPEG table has 255 or 256 real symbols (at most 176), so an encoder
+// never meets this; the port reproduces it, and the generator of the
+// encoder must not be compared with it on such histograms.
 func TestGenUint8Wrap(t *testing.T) {
 	var f [257]int64
 	f[0] = 1000
@@ -403,6 +407,22 @@ func TestGenUint8Wrap(t *testing.T) {
 	tb, st, err := GenOptimalTable(f)
 	if err != nil || !st.Complete() || st.MaxCodeSize != 9 || tb.Len() != 0 {
 		t.Errorf("err %v, stats %+v, %d codes; want a complete merge, depth 9 and no code", err, st, tb.Len())
+	}
+
+	for _, c := range []int64{1, 2, 7, 1000} {
+		var f [257]int64
+		for s := range 255 {
+			f[s] = c
+		}
+		_, st, err := GenOptimalTable(f)
+		if err != ErrUndefined || !st.Complete() || st.MaxCodeSize != 8 {
+			t.Errorf("255 counts of %d: err %v, stats %+v; want ErrUndefined after a complete merge of depth 8", c, err, st)
+		}
+		// One symbol fewer: 255 leaves, no wrap.
+		f[254] = 0
+		if _, st, err := GenOptimalTable(f); err != nil || !st.Complete() {
+			t.Errorf("254 counts of %d: err %v, stats %+v", c, err, st)
+		}
 	}
 }
 
@@ -453,11 +473,12 @@ func TestMakeCDerivedTbl(t *testing.T) {
 // TestGenIncomplete runs the port where the C code reads bit_pos[0], which
 // it never sets: symbols that no merge reaches (counts above 1e9) keep code
 // length 0. The port places them from index 0 (Go zeroes bitPos); the
-// result is garbage in C and in Go alike, and Stats says so. The other two
-// out-of-bounds spots (bits[-1] in the length limiting and in the search
-// for the longest length, an index past huffval[255]) need code lengths
-// that neither complete nor incomplete merges of up to 257 symbols seem to
-// produce; GenOptimalTable returns ErrUndefined there rather than panic.
+// result is garbage in C and in Go alike, and Stats says so. Of the other
+// out-of-bounds spots, the search for the longest length reads bits[-1]
+// after the UINT8 counters wrap (TestGenUint8Wrap); bits[-1] in the length
+// limiting and an index past huffval[255] need code lengths that neither
+// complete nor incomplete merges of up to 257 symbols have produced in the
+// tests. GenOptimalTable returns ErrUndefined there rather than panic.
 func TestGenIncomplete(t *testing.T) {
 	var f [257]int64
 	for s := range 255 {
