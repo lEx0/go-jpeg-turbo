@@ -33,6 +33,7 @@ var xCounterNames = [xNumCounters]string{
 	xCntSeqCore:   "seqCore",
 	xCntProgCore:  "progCore",
 	xCntReconCore: "reconCore",
+	xCntHelpers:   "helpers",
 }
 
 // snapshot returns the counts.

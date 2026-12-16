@@ -42,6 +42,9 @@ const (
 	// xCntReconCore counts progressive final passes run by the core
 	// (reconstructProgressiveImage).
 	xCntReconCore
+	// xCntHelpers counts the helpers that extState.parallel started
+	// (x_bands.go).
+	xCntHelpers
 
 	xNumCounters
 )
