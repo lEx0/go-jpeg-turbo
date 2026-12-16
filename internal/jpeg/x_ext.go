@@ -111,39 +111,37 @@ type extState struct {
 	// counts receives the G7 counts of the hook points (x_count.go). It is
 	// nil unless a test or a benchmark attached a set.
 	counts *xCounts
+
+	// xDecState is the state of XDecoder's calls (x_decoder.go).
+	xDecState
 }
 
-// sof checks the frame (H2). Stub: there is nothing to check; track 1A
-// checks Limits.MaxPixels here.
+// sof checks the frame (H2): XLimits.MaxPixels, and the sampling factors
+// as declared (x_decoder.go).
 func (x *extState) sof(d *decoder) error {
-	return nil
+	return x.checkFrame(d)
 }
 
-// sos is the header stop (H3). Stub: it never stops, so processSOS reports
-// an SOS marker before the frame. Track 1A stops at the first SOS marker
-// for GetFeatures, which takes the frame's flex mode and ratio from
-// decoder.layout; it must return FormatError("missing SOF marker") first
-// when d.nComp == 0 (see xHooks.sos).
+// sos is the header stop (H3): for XDecoder.Features it stops at the first
+// SOS marker, with "missing SOF marker" first when there is no frame
+// (x_decoder.go).
 func (x *extState) sos(d *decoder) (stop bool, err error) {
-	return false, nil
+	return x.headerStop(d)
 }
 
-// makeImg allocates the image (H4). Stub: decoder.makeImg; track 1A checks
-// Limits.MaxMemory against decoder.layout's shape and places the planes in
-// memory that it keeps between decodes.
+// makeImg allocates the image (H4): it checks XLimits.MaxMemory and places
+// the planes in the memory of the call's dst, or in memory that it keeps
+// between decodes, or as decoder.makeImg does (x_decoder.go).
 func (x *extState) makeImg(d *decoder, mxx, myy int) error {
-	d.makeImg(mxx, myy)
-	return nil
+	return x.placeImage(d, mxx, myy)
 }
 
-// coeffs returns a component's coefficient buffer (H5). Stub: a new one,
-// as processSOS allocates it; d.decNZ[ci] stays nil, so that decScanProg
-// allocates the mask at the component's first AC scan, as in the core.
-// Track 1A hands out a buffer that it keeps, cleared, with d.decNZ[ci]
-// cleared and d.decNZValid[ci] set: the state that decScanProg sets up
-// for a mask it allocates, and nothing reads the mask before then.
+// coeffs returns a component's coefficient buffer (H5): one that it keeps,
+// cleared, with d.decNZ[ci] cleared and d.decNZValid[ci] set, the state
+// that decScanProg sets up for a mask it allocates; nothing reads the mask
+// before then (x_decoder.go).
 func (x *extState) coeffs(d *decoder, ci, n int) []block {
-	return make([]block, n)
+	return x.coeffBuffer(d, ci, n)
 }
 
 // scan decodes a scan (H6) by the first stage that takes it: for a
@@ -197,27 +195,15 @@ func (x *extState) reconstruct(d *decoder) error {
 	return x.reconstructBands(d)
 }
 
-// output returns the image (H8). Stub: the end of decoder.decode, repeated
-// (TestXStubsNeutral compares the two); track 1A writes DecodeInto's
-// formats here.
+// output returns the image (H8): what the end of decoder.decode returns,
+// in the call's memory, or the packed pixels of DecodeInto (x_output.go).
 func (x *extState) output(d *decoder) (image.Image, error) {
-	if d.img1 != nil {
-		return d.img1, nil
-	}
-	if d.img3 != nil {
-		if d.blackPix != nil {
-			return d.applyBlack()
-		} else if d.isRGB() {
-			return d.convertToRGB()
-		}
-		return d.img3, nil
-	}
-	return nil, FormatError("missing SOS marker")
+	return x.result(d)
 }
 
 // XDecoder is the decoder of package jpegdec: the core decoder, held by
 // value so that a decode does not allocate its 15 KB, with the hooks
-// attached. Track 1A gives it the methods that package jpegdec calls. It
+// attached; x_decoder.go has the methods that package jpegdec calls. It
 // is not safe for concurrent use.
 type XDecoder struct {
 	d   decoder
@@ -267,10 +253,12 @@ func (x *XDecoder) reset() {
 	}
 }
 
-// decode decodes a JPEG image from r through the hooks: with the stubs,
-// it returns what Decode returns. x keeps r and the image until the next
-// call.
+// decode decodes a JPEG image from r through the hooks, as
+// XDecoder.Decode does: it returns what Decode returns.
 func (x *XDecoder) decode(r io.Reader) (image.Image, error) {
 	x.reset()
-	return x.d.decode(r, false)
+	x.ext.begin(xModeNew, nil)
+	m, err := x.d.decode(r, false)
+	x.end()
+	return m, err
 }

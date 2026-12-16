@@ -23,7 +23,10 @@ package jpeg
 
 import (
 	"bytes"
+	"fmt"
+	"image"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -153,4 +156,132 @@ type xFullProbe struct {
 func (p *xFullProbe) makeImg(d *decoder, mxx, myy int) error {
 	*p.got = append(*p.got, xFull(d))
 	return p.extState.makeImg(d, mxx, myy)
+}
+
+// TestXPadding decodes, into memory dirtied with 0xA5, the frames whose
+// decode leaves bytes of the padded planes unwritten: odd sizes with
+// non-interleaved sequential scans, progressive odd sizes, and frames
+// with a component that no scan names (xDropScans), sequential and
+// progressive, through each kind of reused memory (DecodeIntoNative's
+// dst, the kept planes of RGB and 4-component frames and of DecodeInto);
+// every result must be Decode's.
+func TestXPadding(t *testing.T) {
+	var inputs []xInput
+	for _, f := range []string{
+		"../../testdata/corpus/photo33x31_420_seqscans0.jpeg",
+		"../../testdata/corpus/photo33x31_420_seqscans1.jpeg",
+		"../../testdata/corpus/photo33x31_420_seqscans2.jpeg",
+		"../../testdata/video-001.separate.dc.progression.jpeg",
+		"../../testdata/video-001.separate.dc.progression.progressive.jpeg",
+		"../../testdata/corpus/photo17x15_420_prog.jpeg",
+		"../../testdata/corpus/photo7x5_410_prog.jpeg",
+		"../../testdata/corpus/photo9x17_412111_prog.jpeg",
+		"../../testdata/corpus/photo17x15_rgbprog.jpeg",
+		"../../testdata/corpus/video001cmyk_scans21.jpeg",
+		"../../testdata/corpus/video001cmyk_scans43.jpeg",
+	} {
+		data := readFile(t, f)
+		name := filepath.Base(f)
+		inputs = append(inputs, xInput{name, data})
+		for _, v := range xDropVariants(t, data) {
+			inputs = append(inputs, xInput{name + "/" + v.name, v.data})
+		}
+	}
+	dropped := 0
+	for _, in := range inputs {
+		if bytes.Contains([]byte(in.name), []byte("/drop")) {
+			dropped++
+		}
+	}
+	if dropped < 6 {
+		t.Fatalf("only %d inputs with a component that no scan names", dropped)
+	}
+
+	x := NewXDecoder()
+	for _, in := range inputs {
+		want := decodeOurs(bytes.NewReader(in.data))
+		x.ResetBytes(in.data)
+		for _, dst := range xDirtyDsts(want.img, 0xA5) {
+			got := xCall(x, xModeNative, dst)
+			if d := diffDecode(got, want); d != "" {
+				t.Errorf("%s: DecodeIntoNative(%T): %s", in.name, dst, d)
+			}
+		}
+		// The kept planes, dirtied by the decode before.
+		xDirtyKept(x, 0xA5)
+		if d := diffDecode(xCall(x, xModeNew, nil), want); d != "" {
+			t.Errorf("%s: Decode: %s", in.name, d)
+		}
+		xDirtyKept(x, 0xA5)
+		got := xCall(x, xModePacked, &image.NRGBA{Pix: slices.Repeat([]byte{0xA5}, 1<<16)})
+		if d := xDiffPacked(got, want, false); d != "" {
+			t.Errorf("%s: DecodeInto: %s", in.name, d)
+		}
+	}
+}
+
+// xDirtyKept fills the memory that x keeps between decodes with v.
+func xDirtyKept(x *XDecoder, v byte) {
+	s := &x.ext
+	for i := range s.pl {
+		xFill(s.pl[i][:cap(s.pl[i])], v)
+	}
+	for i := range s.coef {
+		c := s.coef[i][:cap(s.coef[i])]
+		for j := range c {
+			for k := range c[j] {
+				c[j][k] = int32(v)<<8 | int32(k)
+			}
+		}
+		nz := s.nz[i][:cap(s.nz[i])]
+		for j := range nz {
+			nz[j] = ^uint64(0)
+		}
+	}
+}
+
+func xFill(b []byte, v byte) {
+	for i := range b {
+		b[i] = v
+	}
+}
+
+// xDropVariants returns data with the scans of one component removed, for
+// each component that some scan names alone: the frame then has a
+// component that no scan, or only some scans, name. Variants that Decode
+// rejects are kept too: their errors must match as well.
+func xDropVariants(tb testing.TB, data []byte) []xInput {
+	tb.Helper()
+	sof := xFindSOF(tb, data)
+	if sof == nil {
+		return nil
+	}
+	var out []xInput
+	for _, id := range sof.ids {
+		if d := xDropScans(tb, data, id); d != nil {
+			out = append(out, xInput{fmt.Sprintf("drop%d", id), d})
+		}
+	}
+	return out
+}
+
+func TestXDropScans(t *testing.T) {
+	// The variants of a file with a separate DC scan per component: the
+	// dropped component is never scanned, and Decode leaves its plane at
+	// zero (128 is what a scanned flat block gives).
+	data := readFile(t, "../../testdata/video-001.separate.dc.progression.progressive.jpeg")
+	vs := xDropVariants(t, data)
+	if len(vs) != 3 {
+		t.Fatalf("%d variants, want 3", len(vs))
+	}
+	for i, v := range vs {
+		m, err := Decode(bytes.NewReader(v.data))
+		if err != nil {
+			t.Fatalf("%s: %v", v.name, err)
+		}
+		plane := [][]byte{m.(*image.YCbCr).Y, m.(*image.YCbCr).Cb, m.(*image.YCbCr).Cr}[i]
+		if slices.ContainsFunc(plane, func(b byte) bool { return b != 0 }) {
+			t.Errorf("%s: the plane of the dropped component is not zero", v.name)
+		}
+	}
 }

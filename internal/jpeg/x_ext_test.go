@@ -207,10 +207,11 @@ func TestXReset(t *testing.T) {
 }
 
 // TestXAllocs checks that the hooks allocate nothing of their own. Once
-// its fast Huffman tables exist, an XDecoder with the stubs allocates the
-// image (an image.YCbCr is three objects: the struct, its planes and the
-// subimage) and, for a progressive frame, the coefficients and the mask of
-// each component; nothing per scan, and no decoder.
+// its fast Huffman tables exist, an XDecoder's decode allocates the image,
+// as Decode's (an image.YCbCr is three objects: the struct, its planes and
+// the subimage), and nothing else: the coefficients and masks of a
+// progressive frame are kept between decodes (H5); nothing per scan, and
+// no decoder.
 func TestXAllocs(t *testing.T) {
 	if encRaceEnabled {
 		t.Skip("the race detector changes the allocations")
@@ -224,7 +225,7 @@ func TestXAllocs(t *testing.T) {
 		{"../../testdata/photo-960x1280.jpg", 3},
 		{"../../testdata/bench/photo-960x1280-q92-422-rst.jpg", 3},
 		{"../../testdata/corpus/photo33x31_420_seqscans0.jpeg", 3},
-		{"../../testdata/bench/photo-960x1280-q85-420-prog.jpg", 3 + 2*3},
+		{"../../testdata/bench/photo-960x1280-q85-420-prog.jpg", 3},
 	} {
 		data := readFile(t, tc.file)
 		r := bytes.NewReader(data)
