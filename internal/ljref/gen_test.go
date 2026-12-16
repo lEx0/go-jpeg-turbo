@@ -22,9 +22,11 @@
 package ljref
 
 import (
+	"bytes"
 	"container/heap"
 	"errors"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"testing"
 )
@@ -468,6 +470,61 @@ func TestGenIncomplete(t *testing.T) {
 	}
 	if d, err := MakeCDerivedTbl(&tb, false); err == nil && d.Size[0] != 0 && d.Size[1] != 0 {
 		t.Errorf("the table codes the never-merged symbols: %v", tb.Bits)
+	}
+}
+
+// TestTableCases holds the port against the tables jpegtran 3.2.0 wrote
+// into the golden files where they needed length limiting
+// (testdata/jpegenc/tables.txt, written by _tools/progoracle).
+func TestTableCases(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/jpegenc/tables.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcs, err := ReadTableCases(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tcs) < 10 {
+		t.Fatalf("only %d table cases", len(tcs))
+	}
+	for _, tc := range tcs {
+		tb, st, err := GenOptimalTable(tc.Freq)
+		if err != nil || !st.Complete() || st.MaxCodeSize <= 16 {
+			t.Errorf("%s: err %v, stats %+v", tc.Name, err, st)
+			continue
+		}
+		if tb.Bits != tc.Table.Bits || !bytes.Equal(tb.Symbols(), tc.Table.Symbols()) {
+			t.Errorf("%s: port %v %x, jpegtran %v %x", tc.Name, tb.Bits[1:], tb.Symbols(), tc.Table.Bits[1:], tc.Table.Symbols())
+		}
+		checkTable(t, tc.Name, &tc.Freq, tb)
+	}
+	// The file round-trips, comments aside.
+	var b bytes.Buffer
+	if err := WriteTableCases(&b, tcs); err != nil {
+		t.Fatal(err)
+	}
+	var body []byte
+	for line := range bytes.Lines(data) {
+		if line[0] != '#' {
+			body = append(body, line...)
+		}
+	}
+	if !bytes.Equal(b.Bytes(), body) {
+		t.Error("WriteTableCases(ReadTableCases(tables.txt)) differs from tables.txt")
+	}
+	for _, bad := range []string{
+		"x 0 00:1 00 00",
+		"x 2 00:1 00010000000000000000000000000000 00",
+		"x 0 0:1 00010000000000000000000000000000 00",
+		"x 0 00:0 00010000000000000000000000000000 00",
+		"x 0 00:1,00:2 00010000000000000000000000000000 00",
+		"x 0 00:1 0001 00",
+		"x 0 00:1 00010000000000000000000000000000 0001",
+	} {
+		if _, err := ReadTableCases(bytes.NewReader([]byte(bad))); err == nil {
+			t.Errorf("ReadTableCases(%q) succeeded", bad)
+		}
 	}
 }
 
