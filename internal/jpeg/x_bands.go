@@ -23,7 +23,9 @@ package jpeg
 
 // Track 1D of docs/extended-api.md: the parallel-for of the extended
 // decoder (parallel, parallelRows), and on it the final pass of a
-// progressive frame in bands of block rows (D2, §8.2), with UseThreads.
+// progressive frame in bands of block rows (D2, §8.2) and the packed
+// conversion of DecodeInto and DecodeIntoRGBA in bands of pixel rows
+// (§5.3), with UseThreads.
 //
 // The final pass is reconstructProgressiveImage (scan.go) split into items
 // of one component and xBandRows block rows each. Every block is a pure
@@ -37,6 +39,7 @@ package jpeg
 // and the spec keeps them serial.
 
 import (
+	"image"
 	"sync/atomic"
 	"time"
 
@@ -102,6 +105,59 @@ func (x *extState) reconstructBands(d *decoder) error {
 		}
 		by0 := (i - first[c]) * xBandRows
 		xReconRows(d, c, by0, by0+xBandRows)
+	})
+	return x.cancelled(&stop)
+}
+
+// xPackPixelCost returns the estimated time of xPackRows per pixel of the
+// frame that d has decoded, in picoseconds: the unit of packBands'
+// estimate, which xMinWork and parallel's thresholds compare. It is a
+// size, not a threshold (the tests leave it). The values are the serial
+// conversion on the M5 Pro (BenchmarkXPackRows, medians of 10 rounds on
+// 960x1280 frames, 150x103 for CMYK and YCCK), rounded down, so that
+// slower machines (purego, older x86) fan out a little later than they
+// could: 0.46-0.47 ns for gray, 1.59-1.68 for 4:4:4, 4:4:0, 4:2:2 and
+// 4:2:0, 2.86-2.97 for 4:1:1 and 4:1:0, 1.01 for RGB, 3.16 for CMYK and
+// 3.50 for YCCK.
+func xPackPixelCost(d *decoder) int64 {
+	switch {
+	case d.img1 != nil:
+		return 400
+	case d.blackPix != nil:
+		return 3000
+	case d.isRGB():
+		return 1000
+	}
+	switch d.img3.SubsampleRatio {
+	case image.YCbCrSubsampleRatio411, image.YCbCrSubsampleRatio410:
+		return 2800
+	}
+	return 1500
+}
+
+// packBands writes the packed pixels of every row of b, the frame's
+// bounds, into pix: resultPacked's conversion at EOI (docs/extended-api.md
+// §5.3). With useThreads, when the rows make at least two bands of
+// xConvMinRows and the estimated time reaches xMinWork, it runs in bands
+// of at least xConvMinRows rows on parallelRows; otherwise in one call.
+// The bytes are the same either way: xPackRows converts each row on its
+// own, and the bands write disjoint rows of pix. In bands it polls the
+// call's context at each band, and returns its error if one of them saw
+// it done (xStop).
+func (x *extState) packBands(d *decoder, pix []byte, b image.Rectangle) error {
+	rows := b.Dy()
+	cost := time.Duration(int64(b.Dx()) * int64(rows) * xPackPixelCost(d) / 1000)
+	if !x.useThreads || rows < 2*max(xConvMinRows, 1) || cost < xMinWork {
+		x.counts.add(xCntConvCore)
+		xPackRows(d, pix, 0, rows)
+		return nil
+	}
+	x.counts.add(xCntConvBands)
+	stop := xStop{ctx: x.src.ctx}
+	x.parallelRows(rows, xConvMinRows, 1, cost, func(y0, y1 int) {
+		if !stop.stopped() {
+			xPackRows(d, pix, y0, y1)
+		}
 	})
 	return x.cancelled(&stop)
 }
@@ -297,7 +353,7 @@ func xHelpers(n int, cost time.Duration) int {
 
 // parallelRows calls f(y0, y1) on parallel for consecutive bands [y0, y1)
 // that cover the rows [0, rows) exactly once, for work split by rows such
-// as DecodeInto's colour conversion at EOI (track 1A, with xConvMinRows).
+// as DecodeInto's colour conversion at EOI (packBands, with xConvMinRows).
 // Every band starts at a multiple of align (at least 1), for kernels that
 // take rows in groups (two rows that share a chroma row, an MCU row), and
 // has at least minRows rows, unless it is the only one; the last band

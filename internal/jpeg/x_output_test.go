@@ -678,8 +678,8 @@ func TestXOverlap(t *testing.T) {
 // placeImage copy, with their sums (xFuncSum): a change to one fails
 // TestXForkSums until the copy follows it.
 var xForkOutput = []struct{ file, name, copy, sum string }{
-	{"reader.go", "convertToRGB", "xConvertToRGB", "dff8f5834c7f40b970c0cfe4c91853fb8085d96fca83852738ffe9c00b9be3fa"},
-	{"reader.go", "applyBlack", "extState.applyBlack", "ceb7bd4fc9d585e590c48c135ff82ce162c15153c55e67b9bcc0b2de041e0c24"},
+	{"reader.go", "convertToRGB", "xRGBCheck and xRGBRows", "dff8f5834c7f40b970c0cfe4c91853fb8085d96fca83852738ffe9c00b9be3fa"},
+	{"reader.go", "applyBlack", "xBlackCheck and xBlackRows", "ceb7bd4fc9d585e590c48c135ff82ce162c15153c55e67b9bcc0b2de041e0c24"},
 	{"scan.go", "makeImg", "extState.placeImage", "d4a142161e710fdc45532ffd429becd576b6151ec192516e3cc871479c2c181e"},
 }
 

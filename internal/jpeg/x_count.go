@@ -48,6 +48,13 @@ const (
 	// xCntReconBands counts progressive final passes run in bands
 	// (reconstructBands, x_bands.go), with or without helpers.
 	xCntReconBands
+	// xCntConvCore counts the packed conversions of DecodeInto and
+	// DecodeIntoRGBA run in one call on the caller (packBands,
+	// x_bands.go).
+	xCntConvCore
+	// xCntConvBands counts the packed conversions run in bands of rows on
+	// parallel, with or without helpers (packBands).
+	xCntConvBands
 	// xCntHelpers counts the helpers that extState.parallel started
 	// (x_bands.go).
 	xCntHelpers

@@ -176,14 +176,12 @@ type xDecState struct {
 	// The images that the decoder's img1 and img3 point to when the
 	// planes are not the core's, and the results that point into dst's
 	// memory until the call copies them into dst (deliver): so that dst
-	// keeps its fields if the decode fails. hdr is an *image.RGBA view of
-	// packed or 4-component output for imageutil.DrawYCbCr.
+	// keeps its fields if the decode fails.
 	gray   image.Gray
 	ycc    image.YCbCr
 	rgba   image.RGBA
 	cmyk   image.CMYK
 	packed image.NRGBA
-	hdr    image.RGBA
 
 	// The memory kept between decodes: the planes of the frame where
 	// they are not dst's (pl[0] Y or gray, pl[1] Cb, pl[2] Cr, pl[3] the
@@ -489,7 +487,7 @@ func (x *XDecoder) end() {
 	s.src.ctx = nil
 	s.dst = nil
 	s.gray, s.ycc, s.rgba, s.cmyk = image.Gray{}, image.YCbCr{}, image.RGBA{}, image.CMYK{}
-	s.packed, s.hdr = image.NRGBA{}, image.RGBA{}
+	s.packed = image.NRGBA{}
 	x.d.r, x.d.img1, x.d.img3, x.d.blackPix = nil, nil, nil, nil
 }
 

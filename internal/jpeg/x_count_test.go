@@ -35,6 +35,8 @@ var xCounterNames = [xNumCounters]string{
 	xCntProgKern:   "progKern",
 	xCntReconCore:  "reconCore",
 	xCntReconBands: "reconBands",
+	xCntConvCore:   "convCore",
+	xCntConvBands:  "convBands",
 	xCntHelpers:    "helpers",
 }
 

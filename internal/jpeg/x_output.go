@@ -106,6 +106,18 @@ func (x *extState) resultPacked(d *decoder) (image.Image, error) {
 		b = d.img1.Rect
 	} else {
 		b = d.img3.Rect
+		// The errors of applyBlack and convertToRGB, which come before
+		// they convert anything.
+		var err error
+		switch {
+		case d.blackPix != nil:
+			err = xBlackCheck(d)
+		case d.isRGB():
+			err = xRGBCheck(d)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	var cand []byte
 	switch m := x.dst.(type) {
@@ -115,30 +127,39 @@ func (x *extState) resultPacked(d *decoder) (image.Image, error) {
 		cand = m.Pix
 	}
 	pix := x.outBuf(cand, 4*b.Dx()*b.Dy())
+	if err := x.packBands(d, pix, b); err != nil {
+		return nil, err
+	}
+	x.packed = image.NRGBA{Pix: pix, Stride: 4 * b.Dx(), Rect: b}
+	return &x.packed, nil
+}
+
+// xPackRows writes the packed pixels of the rows [y0, y1) of the frame,
+// counted from the top of its bounds, into pix, 4 bytes per pixel of the
+// bounds' width: every byte of those rows and nothing else. Each row is
+// converted on its own, from its own source row and the chroma row that
+// covers it, so rows split into bands (packBands, x_bands.go) give the
+// bytes of one call for all of them. resultPacked's checks come first.
+func xPackRows(d *decoder, pix []byte, y0, y1 int) {
 	switch {
 	case d.img1 != nil:
-		xPackGray(pix, d.img1)
+		xPackGray(pix, d.img1, y0, y1)
 	case d.blackPix != nil:
 		// draw.Draw converts each CMYK pixel with color.CMYKToRGB (its
 		// drawCMYK, and the RGBA64 path's CMYK.RGBA()>>8 is the same).
-		if err := x.applyBlack(d, pix); err != nil {
-			return nil, err
-		}
-		for i := 0; i+4 <= len(pix); i += 4 {
+		xBlackRows(d, pix, y0, y1)
+		w := 4 * d.img3.Rect.Dx()
+		for i := w * y0; i+4 <= w*y1; i += 4 {
 			p := pix[i : i+4 : i+4]
 			p[0], p[1], p[2] = color.CMYKToRGB(p[0], p[1], p[2], p[3])
 			p[3] = 255
 		}
 	case d.isRGB():
 		// convertToRGB's pixels are opaque RGBA, which draw.Draw copies.
-		if err := xConvertToRGB(d, pix); err != nil {
-			return nil, err
-		}
+		xRGBRows(d, pix, y0, y1)
 	default:
-		x.packYCbCr(pix, d.img3)
+		xPackYCbCr(pix, d.img3, y0, y1)
 	}
-	x.packed = image.NRGBA{Pix: pix, Stride: 4 * b.Dx(), Rect: b}
-	return &x.packed, nil
 }
 
 // deliver gives the call's result to dst: a result in one of xDecState's
@@ -194,19 +215,35 @@ func (s *xDecState) outBuf(cand []byte, n int) []byte {
 
 // xConvertToRGB is decoder.convertToRGB writing into pix, 4 bytes per
 // pixel of d.img3's bounds, instead of a new image: the same checks and
-// errors, and every byte written. TestXForkSums records convertToRGB's
-// sum, so that a change to it fails until this copy follows.
+// errors (xRGBCheck), and every byte written (xRGBRows). TestXForkSums
+// records convertToRGB's sum, so that a change to it fails until this copy
+// follows.
 func xConvertToRGB(d *decoder, pix []byte) error {
+	if err := xRGBCheck(d); err != nil {
+		return err
+	}
+	xRGBRows(d, pix, 0, d.img3.Rect.Dy())
+	return nil
+}
+
+// xRGBCheck returns convertToRGB's error for the frame, if it has one.
+func xRGBCheck(d *decoder) error {
 	h0, h1, h2 := d.comp[0].h, d.comp[1].h, d.comp[2].h
 	v0, v1, v2 := d.comp[0].v, d.comp[1].v, d.comp[2].v
 	if (h1 != h2) || (h0%h1 != 0) || (v1 != v2) || (v0%v1 != 0) {
 		return errUnsupportedSubsamplingRatio
 	}
+	return nil
+}
 
-	cScale := h0 / h1
+// xRGBRows is convertToRGB's loop for the rows [y0, y1) of d.img3's bounds,
+// counted from their top, writing 4 bytes per pixel into pix. The frame
+// has passed xRGBCheck.
+func xRGBRows(d *decoder, pix []byte, y0, y1 int) {
+	cScale := d.comp[0].h / d.comp[1].h
 	bounds := d.img3.Bounds()
 	stride := 4 * bounds.Dx()
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+	for y := bounds.Min.Y + y0; y < bounds.Min.Y+y1; y++ {
 		po := (y - bounds.Min.Y) * stride
 		yo := d.img3.YOffset(bounds.Min.X, y)
 		co := d.img3.COffset(bounds.Min.X, y)
@@ -217,35 +254,50 @@ func xConvertToRGB(d *decoder, pix []byte) error {
 			pix[po+4*i+3] = 255
 		}
 	}
-	return nil
 }
 
 // applyBlack is decoder.applyBlack writing into pix, 4 bytes per pixel of
-// d.img3's bounds, instead of a new image: the same checks, errors and
-// bytes, every one of them written (new memory is zero where
-// imageutil.DrawYCbCr declines a ratio; reused memory is cleared to
-// match). TestXForkSums records applyBlack's sum.
+// d.img3's bounds, instead of a new image: the same checks and errors
+// (xBlackCheck), and the same bytes, every one of them written
+// (xBlackRows). TestXForkSums records applyBlack's sum.
 func (x *extState) applyBlack(d *decoder, pix []byte) error {
+	if err := xBlackCheck(d); err != nil {
+		return err
+	}
+	xBlackRows(d, pix, 0, d.img3.Rect.Dy())
+	return nil
+}
+
+// xBlackCheck returns applyBlack's error for the frame, if it has one.
+func xBlackCheck(d *decoder) error {
 	if !d.adobeTransformValid {
 		return UnsupportedError("unknown color model: 4-component JPEG doesn't have Adobe APP14 metadata")
 	}
+	return nil
+}
 
+// xBlackRows is applyBlack's conversion of the rows [y0, y1) of d.img3's
+// bounds, counted from their top, into pix, 4 bytes per pixel: every byte
+// of those rows (new memory is zero where imageutil.DrawYCbCr declines a
+// ratio; reused memory is cleared to match). The frame has passed
+// xBlackCheck.
+func xBlackRows(d *decoder, pix []byte, y0, y1 int) {
 	bounds := d.img3.Bounds()
 	stride := 4 * bounds.Dx()
 	if d.adobeTransform != adobeTransformUnknown {
 		// YCbCrK: the YCbCr part to RGB, inverted to CMY, and the
 		// original K, as applyBlack.
-		x.hdr = image.RGBA{Pix: pix, Stride: stride, Rect: bounds}
-		if !imageutil.DrawYCbCr(&x.hdr, bounds, d.img3, bounds.Min) {
-			clear(pix)
+		band := image.Rect(bounds.Min.X, bounds.Min.Y+y0, bounds.Max.X, bounds.Min.Y+y1)
+		hdr := image.RGBA{Pix: pix, Stride: stride, Rect: bounds}
+		if !imageutil.DrawYCbCr(&hdr, band, d.img3, band.Min) {
+			clear(pix[y0*stride : y1*stride])
 		}
-		x.hdr = image.RGBA{}
-		for iBase, y := 0, bounds.Min.Y; y < bounds.Max.Y; iBase, y = iBase+stride, y+1 {
+		for iBase, y := y0*stride, band.Min.Y; y < band.Max.Y; iBase, y = iBase+stride, y+1 {
 			for i, x := iBase+3, bounds.Min.X; x < bounds.Max.X; i, x = i+4, x+1 {
 				pix[i] = 255 - d.blackPix[(y-bounds.Min.Y)*d.blackStride+(x-bounds.Min.X)]
 			}
 		}
-		return nil
+		return
 	}
 
 	translations := [4]struct {
@@ -259,7 +311,7 @@ func (x *extState) applyBlack(d *decoder, pix []byte) error {
 	}
 	for t, translation := range translations {
 		subsample := d.comp[t].h != d.comp[0].h || d.comp[t].v != d.comp[0].v
-		for iBase, y := 0, bounds.Min.Y; y < bounds.Max.Y; iBase, y = iBase+stride, y+1 {
+		for iBase, y := y0*stride, bounds.Min.Y+y0; y < bounds.Min.Y+y1; iBase, y = iBase+stride, y+1 {
 			sy := y - bounds.Min.Y
 			if subsample {
 				sy /= 2
@@ -273,15 +325,14 @@ func (x *extState) applyBlack(d *decoder, pix []byte) error {
 			}
 		}
 	}
-	return nil
 }
 
-// xPackGray writes m's pixels as R = G = B = Y, A = 255 (draw.Draw's
-// drawGray, and the RGBA64 path's Gray.RGBA()>>8).
-func xPackGray(pix []byte, m *image.Gray) {
-	b := m.Rect
-	w := b.Dx()
-	for y := 0; y < b.Dy(); y++ {
+// xPackGray writes the rows [y0, y1) of m's pixels, counted from the top
+// of its bounds, as R = G = B = Y, A = 255 (draw.Draw's drawGray, and the
+// RGBA64 path's Gray.RGBA()>>8).
+func xPackGray(pix []byte, m *image.Gray, y0, y1 int) {
+	w := m.Rect.Dx()
+	for y := y0; y < y1; y++ {
 		src := m.Pix[y*m.Stride : y*m.Stride+w]
 		dst := pix[4*w*y : 4*w*(y+1)]
 		for i, v := range src {
@@ -291,22 +342,22 @@ func xPackGray(pix []byte, m *image.Gray) {
 	}
 }
 
-// packYCbCr writes m's pixels as draw.Draw does: imageutil.DrawYCbCr for
-// the ratios it takes (4:4:4, flex mode's planes included, 4:2:2, 4:2:0,
-// 4:4:0), and for 4:1:1 and 4:1:0 draw.Draw's generic path, which reads
-// each pixel's chroma at COffset and converts it with the arithmetic of
-// color.YCbCrToRGB (YCbCr.RGBA()>>8 equals it).
-func (x *extState) packYCbCr(pix []byte, m *image.YCbCr) {
+// xPackYCbCr writes the rows [y0, y1) of m's pixels, counted from the top
+// of its bounds, as draw.Draw does: imageutil.DrawYCbCr for the ratios it
+// takes (4:4:4, flex mode's planes included, 4:2:2, 4:2:0, 4:4:0), which
+// converts each row on its own, and for 4:1:1 and 4:1:0 draw.Draw's
+// generic path, which reads each pixel's chroma at COffset and converts it
+// with the arithmetic of color.YCbCrToRGB (YCbCr.RGBA()>>8 equals it).
+func xPackYCbCr(pix []byte, m *image.YCbCr, y0, y1 int) {
 	b := m.Rect
-	x.hdr = image.RGBA{Pix: pix, Stride: 4 * b.Dx(), Rect: b}
-	ok := imageutil.DrawYCbCr(&x.hdr, b, m, b.Min)
-	x.hdr = image.RGBA{}
-	if ok {
+	band := image.Rect(b.Min.X, b.Min.Y+y0, b.Max.X, b.Min.Y+y1)
+	hdr := image.RGBA{Pix: pix, Stride: 4 * b.Dx(), Rect: b}
+	if imageutil.DrawYCbCr(&hdr, band, m, band.Min) {
 		return
 	}
-	i := 0
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
+	i := 4 * b.Dx() * y0
+	for y := band.Min.Y; y < band.Max.Y; y++ {
+		for x := band.Min.X; x < band.Max.X; x++ {
 			yi, ci := m.YOffset(x, y), m.COffset(x, y)
 			r, g, bb := color.YCbCrToRGB(m.Y[yi], m.Cb[ci], m.Cr[ci])
 			p := pix[i : i+4 : i+4]
