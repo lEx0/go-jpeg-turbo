@@ -1,9 +1,10 @@
 Copyright (c) 2026 Amangeldy Kadyl. MIT License (see LICENSE).
 
-The jpeg package is derived from the Go standard library's image/jpeg
-(Go 1.27), and internal/imageutil and internal/dct contain code copied from
-it. Source files carrying the "Copyright ... The Go Authors" header are
-distributed under the following license:
+The jpeg and internal/jpeg packages are derived from the Go standard
+library's image/jpeg (Go 1.27), and internal/imageutil and internal/dct
+contain code copied from it. Source files carrying the
+"Copyright ... The Go Authors" header are distributed under the following
+license:
 
 Copyright 2009 The Go Authors.
 

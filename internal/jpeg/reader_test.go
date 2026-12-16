@@ -24,16 +24,16 @@ import (
 // space for color images, and Y space for grayscale images.
 func TestDecodeProgressive(t *testing.T) {
 	testCases := []string{
-		"../testdata/video-001",
-		"../testdata/video-001.q50.410",
-		"../testdata/video-001.q50.411",
-		"../testdata/video-001.q50.420",
-		"../testdata/video-001.q50.422",
-		"../testdata/video-001.q50.440",
-		"../testdata/video-001.q50.444",
-		"../testdata/video-005.gray.q50",
-		"../testdata/video-005.gray.q50.2x2",
-		"../testdata/video-001.separate.dc.progression",
+		"../../testdata/video-001",
+		"../../testdata/video-001.q50.410",
+		"../../testdata/video-001.q50.411",
+		"../../testdata/video-001.q50.420",
+		"../../testdata/video-001.q50.422",
+		"../../testdata/video-001.q50.440",
+		"../../testdata/video-001.q50.444",
+		"../../testdata/video-005.gray.q50",
+		"../../testdata/video-005.gray.q50.2x2",
+		"../../testdata/video-001.separate.dc.progression",
 	}
 	for _, tc := range testCases {
 		m0, err := decodeFile(tc + ".jpeg")
@@ -118,7 +118,7 @@ func (r *eofReader) Read(b []byte) (n int, err error) {
 
 func TestDecodeEOF(t *testing.T) {
 	// Check that if reader returns final data and EOF at same time, jpeg handles it.
-	data, err := os.ReadFile("../testdata/video-001.jpeg")
+	data, err := os.ReadFile("../../testdata/video-001.jpeg")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func pixString(pix []byte, stride, x, y int) string {
 }
 
 func TestTruncatedSOSDataDoesntPanic(t *testing.T) {
-	b, err := os.ReadFile("../testdata/video-005.gray.q50.jpeg")
+	b, err := os.ReadFile("../../testdata/video-005.gray.q50.jpeg")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +491,7 @@ func TestExtraneousData(t *testing.T) {
 }
 
 func TestIssue56724(t *testing.T) {
-	b, err := os.ReadFile("../testdata/video-001.jpeg")
+	b, err := os.ReadFile("../../testdata/video-001.jpeg")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +549,7 @@ func TestIssue78368(t *testing.T) {
 }
 
 func TestBadRestartMarker(t *testing.T) {
-	b, err := os.ReadFile("../testdata/video-001.restart2.jpeg")
+	b, err := os.ReadFile("../../testdata/video-001.restart2.jpeg")
 	if err != nil {
 		t.Fatal(err)
 	} else if len(b) != 4855 {
@@ -600,10 +600,10 @@ func TestDecodeFlexSubsampling(t *testing.T) {
 		name     string
 		filename string
 	}{
-		{"2x2,1x1,2x2", "../testdata/video-001.q50.221122.jpeg"}, // Cb differs from Cr
-		{"2x1,1x2,1x1", "../testdata/video-001.q50.211211.jpeg"}, // All three differ
-		{"2x2,2x1,1x2", "../testdata/video-001.q50.222112.jpeg"}, // All three differ
-		{"1x2,1x1,2x1", "../testdata/video-001.q50.121121.jpeg"}, // Y not max, all differ
+		{"2x2,1x1,2x2", "../../testdata/video-001.q50.221122.jpeg"}, // Cb differs from Cr
+		{"2x1,1x2,1x1", "../../testdata/video-001.q50.211211.jpeg"}, // All three differ
+		{"2x2,2x1,1x2", "../../testdata/video-001.q50.222112.jpeg"}, // All three differ
+		{"1x2,1x1,2x1", "../../testdata/video-001.q50.121121.jpeg"}, // Y not max, all differ
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -832,9 +832,9 @@ func benchmarkDecode(b *testing.B, filename string) {
 }
 
 func BenchmarkDecodeBaseline(b *testing.B) {
-	benchmarkDecode(b, "../testdata/video-001.jpeg")
+	benchmarkDecode(b, "../../testdata/video-001.jpeg")
 }
 
 func BenchmarkDecodeProgressive(b *testing.B) {
-	benchmarkDecode(b, "../testdata/video-001.progressive.jpeg")
+	benchmarkDecode(b, "../../testdata/video-001.progressive.jpeg")
 }

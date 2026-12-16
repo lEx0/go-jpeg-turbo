@@ -289,7 +289,7 @@ func TestDecReadTraces(t *testing.T) {
 					// Each file once, with or without the fast path.
 					continue
 				}
-				data := readFile(t, filepath.Join("../testdata", f))
+				data := readFile(t, filepath.Join("../../testdata", f))
 				base := filepath.Base(f)
 				for _, c := range chunks {
 					name := fmt.Sprintf("%s/chunk%d", base, c)
@@ -336,7 +336,7 @@ func btoi(b bool) int {
 // timed "(0, nil) forever" test, which needed goroutines and a clock.
 func TestDecReadTracesStall(t *testing.T) {
 	for _, f := range rtFiles[:6] {
-		data := readFile(t, filepath.Join("../testdata", f))
+		data := readFile(t, filepath.Join("../../testdata", f))
 		for _, k := range []int{0, 1, 2, 100, len(data) / 2, 4096, len(data) - 2, len(data)} {
 			if k > len(data) {
 				continue
@@ -407,7 +407,7 @@ func TestDecTrailingData(t *testing.T) {
 				decForceFast(t)
 			}
 			for _, f := range rtFiles {
-				data := readFile(t, filepath.Join("../testdata", f))
+				data := readFile(t, filepath.Join("../../testdata", f))
 				for _, tail := range []int{0, 1, 2, 100, 5000, 70000} {
 					next := bytes.Repeat([]byte{0xff, 0xd8, 0xff, 0xe0}, tail/4+1)[:tail]
 					in := append(append([]byte(nil), data...), next...)

@@ -9,10 +9,11 @@ TESTFLAGS ?=
 # The exhaustive kernel tests make the packages slower than go test's
 # default 10m timeout allows on a loaded machine, and the race detector
 # makes them several times slower still. Under it internal/ycc converts a
-# sample of its exhaustive inputs, and the jpeg tests run their -short
-# input sweeps unless -short is given explicitly (about 4 minutes instead
-# of 27 to 39 on a shared 32-thread EPYC; see jpeg/race_short_test.go):
-# make race TESTFLAGS=-short=false runs the jpeg sweeps in full.
+# sample of its exhaustive inputs, and the internal/jpeg tests run their
+# -short input sweeps unless -short is given explicitly (about 4 minutes
+# instead of 27 to 39 on a shared 32-thread EPYC; see
+# internal/jpeg/race_short_test.go): make race TESTFLAGS=-short=false runs
+# the internal/jpeg sweeps in full.
 TIMEOUT ?= 30m
 RACETIMEOUT ?= 120m
 
@@ -65,9 +66,11 @@ cover:
 
 # This package against image/jpeg (impl=std|turbo, MB/s = megapixels/s);
 # compare with benchstat -col /impl. JPEG_TURBO_LEVEL selects the kernels.
+# The benchmarks are in internal/jpeg, with the code that package jpeg
+# re-exports.
 BENCH ?= Compat
 bench:
-	$(GO) test -run '^$$' -bench '$(BENCH)' -benchmem ./jpeg
+	$(GO) test -run '^$$' -bench '$(BENCH)' -benchmem ./internal/jpeg
 
 # This package against image/jpeg on the workloads of benchmarks/suite
 # (decode, DecodeConfig, encode, 12 MP photos, saturation, peak memory),
@@ -78,24 +81,26 @@ bench:
 bench-compare:
 	./benchmarks/run.sh
 
-# Each fuzz target for FUZZTIME, e.g. make fuzz FUZZTIME=10m
-# FUZZFLAGS=-parallel=8. JPEG_TURBO_LEVEL selects the kernels. The
-# fuzzer sees the coverage of Go code only, not of the assembly kernels:
-# FuzzLevelKernels shapes its inputs to reach their paths (level_test.go).
-# FuzzDecProgGen turns the fuzzer's bytes into a progressive stream (scan
-# script, tables, entropy-coded data; decode_proggen_test.go), which gets
-# further into the progressive decoder than mutations of a file do.
+# Each fuzz target of internal/jpeg for FUZZTIME, e.g. make fuzz
+# FUZZTIME=10m FUZZFLAGS=-parallel=8. JPEG_TURBO_LEVEL selects the
+# kernels. The fuzzer sees the coverage of Go code only, not of the
+# assembly kernels: FuzzLevelKernels shapes its inputs to reach their
+# paths (level_test.go). FuzzDecProgGen turns the fuzzer's bytes into a
+# progressive stream (scan script, tables, entropy-coded data;
+# decode_proggen_test.go), which gets further into the progressive decoder
+# than mutations of a file do.
 FUZZ ?= FuzzCompatDecode FuzzDecCompatFast FuzzCompatEncode FuzzLevelKernels FuzzDecProgGen
 FUZZTIME ?= 60s
 FUZZFLAGS ?=
 fuzz:
 	@set -e; for f in $(FUZZ); do \
 		echo "== $$f"; \
-		$(GO) test -run '^$$' -fuzz "^$${f}\$$" -fuzztime $(FUZZTIME) $(FUZZFLAGS) ./jpeg; \
+		$(GO) test -run '^$$' -fuzz "^$${f}\$$" -fuzztime $(FUZZTIME) $(FUZZFLAGS) ./internal/jpeg; \
 	done
 
-# go test ./jpeg once per JPEG_TURBO_LEVEL this machine supports (go only on
-# arm64; go, sse41, avx2, avx512 on an x86-64-v4 machine). The list is
+# go test ./internal/jpeg once per JPEG_TURBO_LEVEL this machine supports
+# (go only on arm64; go, sse41, avx2, avx512 on an x86-64-v4 machine): the
+# comparisons with image/jpeg through each level's kernels. The list is
 # taken first and must not be empty: the shell ignores a failing command
 # in a for loop's word list, so a levels.go that does not build would
 # otherwise run no test and succeed.
@@ -103,5 +108,5 @@ levels:
 	@set -e; lv=$$($(GO) run internal/cpuinfo/levels.go); [ -n "$$lv" ]; \
 	for l in $$lv; do \
 		echo "== JPEG_TURBO_LEVEL=$$l"; \
-		JPEG_TURBO_LEVEL=$$l $(GO) test -timeout $(TIMEOUT) $(TESTFLAGS) ./jpeg; \
+		JPEG_TURBO_LEVEL=$$l $(GO) test -timeout $(TIMEOUT) $(TESTFLAGS) ./internal/jpeg; \
 	done

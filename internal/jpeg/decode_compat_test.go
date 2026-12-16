@@ -179,7 +179,7 @@ func decBoundaryInputs(tb testing.TB) []struct {
 		in = append(in, struct {
 			name string
 			data []byte
-		}{f, readFile(tb, filepath.Join("../testdata/corpus", f))})
+		}{f, readFile(tb, filepath.Join("../../testdata/corpus", f))})
 	}
 	return in
 }
@@ -271,7 +271,7 @@ func TestDecCompatTruncatedEverywhere(t *testing.T) {
 		step = 7
 	}
 	for _, f := range files {
-		data := readFile(t, filepath.Join("../testdata/corpus", f))
+		data := readFile(t, filepath.Join("../../testdata/corpus", f))
 		for n := 0; n <= len(data); n += step {
 			compareDecode(t, fmt.Sprintf("%s[:%d]", f, n), data[:n], readers[0].mk)
 		}

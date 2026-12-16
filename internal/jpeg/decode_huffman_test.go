@@ -656,7 +656,7 @@ func BenchmarkDecBuildLUT(b *testing.B) {
 // allocation) matter.
 func BenchmarkDecSmall(b *testing.B) {
 	for _, f := range []string{"photo16x16_420_base.jpeg", "photo33x31_420_base.jpeg", "video150x103_221122_base.jpeg", "photo257x131_rst8.jpeg"} {
-		data := readFile(b, "../testdata/corpus/"+f)
+		data := readFile(b, "../../testdata/corpus/"+f)
 		for _, impl := range benchImpls {
 			b.Run("img="+f+"/impl="+impl.name, func(b *testing.B) {
 				for b.Loop() {

@@ -64,7 +64,7 @@ func TestDecPatchedSizes(t *testing.T) {
 				decForceFast(t)
 			}
 			for _, f := range rtFiles {
-				data := readFile(t, filepath.Join("../testdata", f))
+				data := readFile(t, filepath.Join("../../testdata", f))
 				for _, sz := range sizes {
 					p := dsPatchSize(data, sz.X, sz.Y)
 					if p == nil {
@@ -91,7 +91,7 @@ func TestDecProgZeroDims(t *testing.T) {
 				decForceFast(t)
 			}
 			for _, f := range files {
-				data := readFile(t, filepath.Join("../testdata/corpus", f))
+				data := readFile(t, filepath.Join("../../testdata/corpus", f))
 				for _, d := range dims {
 					p := dsPatchSize(data, d.X, d.Y)
 					if p == nil {

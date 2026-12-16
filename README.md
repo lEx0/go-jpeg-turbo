@@ -345,16 +345,17 @@ None of these changes the decoded pixels or the encoded bytes, as long as
 - **Error types.** `jpeg.FormatError` and `jpeg.UnsupportedError` are
   distinct from `image/jpeg`'s types. The messages are the same, but a type
   assertion or `errors.As` against `image/jpeg`'s `FormatError` does not
-  match them.
+  match them. They are aliases of the types of the module's
+  `internal/jpeg`, which has the decoder and the encoder, so `reflect`
+  reports that package path for them; `%T` prints `jpeg.FormatError`.
 - **Two registrations.** If a program links both `image/jpeg` and this
   package, both register "jpeg", and `image.Decode` uses the first. Go
   initializes, at each step, the first package in import-path order whose
   imports are all initialized. For these two packages that puts this one
   (`github.com/...`) first: Go 1.27.0 binaries for Linux, macOS, Windows and
   FreeBSD on amd64 and arm64, and for linux/386, record that order, with
-  and without `-tags purego`. Only in its own tests, which import
-  `image/jpeg`, does `image/jpeg` come first. Call `jpeg.Decode` directly to
-  be independent of the order.
+  and without `-tags purego`. Call `jpeg.Decode` directly to be
+  independent of the order.
 - **Writers with their own `Flush` and `WriteByte`** that are not a
   `*bufio.Writer`: `image/jpeg` writes the compressed data to them one
   `WriteByte` call at a time, `Encode` with `Write` calls of up to 64 KiB.
@@ -529,10 +530,11 @@ every build.
   `cpu.sse41=off` (portable Go).
 - **`JPEG_TURBO_LEVEL`** (`go`, `sse41`, `avx2`, `avx512`) is read only by
   the tests and benchmarks of this repository, never by the library. It
-  makes `go test ./jpeg` run every comparison with `image/jpeg` through the
-  kernels of one level; `make levels` runs the package tests once per level
-  the machine supports. A level above the CPU's stops the test binary at
-  start. On arm64 only `go` is accepted, and the NEON kernels still run.
+  makes `go test ./internal/jpeg` (the code that `jpeg` re-exports, and its
+  tests) run every comparison with `image/jpeg` through the kernels of one
+  level; `make levels` runs those tests once per level the machine
+  supports. A level above the CPU's stops the test binary at start. On
+  arm64 only `go` is accepted, and the NEON kernels still run.
 - **`-tags purego`** drops the assembly on arm64 and amd64; every other
   architecture always runs the portable code. That code is the reference
   functions rearranged for speed (the color conversion two pixels per 64-bit
@@ -578,7 +580,7 @@ architecture and CPU. The references are `image/jpeg`'s own transforms
   the end. Before measuring, run.sh checks that each build gives
   `image/jpeg`'s results on every workload (`TestSameAsStd`).
 - **AMD EPYC 8124P:** `BenchmarkCompatDecode` and `BenchmarkCompatEncode`
-  in [`jpeg/bench_compat_test.go`](jpeg/bench_compat_test.go), on the same
+  in [`internal/jpeg/bench_compat_test.go`](internal/jpeg/bench_compat_test.go), on the same
   files and encode inputs, without the 12-megapixel and `DecodeConfig`
   workloads. 8 runs per build, single thread: pinned to one CPU with
   `taskset -c 2`, `performance` frequency governor. Each SIMD level is the
@@ -854,9 +856,9 @@ go run ./turbo/rss -mode gen         # make the 12 MP inputs first, as run.sh do
 go run ./turbo/rss -mode dec12       # one peak-memory measurement (or -mode enc12 -q 90)
 cd ..
 
-make bench                           # BenchmarkCompatDecode and BenchmarkCompatEncode in ./jpeg
+make bench                           # BenchmarkCompatDecode and BenchmarkCompatEncode in ./internal/jpeg
 mkdir -p benchmarks/out
-go test -run '^$' -bench Compat -count 8 ./jpeg > benchmarks/out/compat.txt
+go test -run '^$' -bench Compat -count 8 ./internal/jpeg > benchmarks/out/compat.txt
 benchstat -col /impl benchmarks/out/compat.txt    # std against turbo
 JPEG_TURBO_LEVEL=sse41 make bench    # amd64: the kernels of one level
 go test -run '^$' -bench . ./internal/dct ./internal/ycc    # the kernels
@@ -870,14 +872,18 @@ benchstat shows as `B/s` with binary prefixes (`84.63Mi` B/s is 88.7 MP/s).
 ```bash
 make test           # go test ./...: every test, in full
 make test-purego    # the same on the portable code (-tags purego)
-make race           # the race detector (the jpeg tests then run their -short sweeps)
-make levels         # go test ./jpeg once per SIMD level this machine supports
+make race           # the race detector (the internal/jpeg tests then run their -short sweeps)
+make levels         # go test ./internal/jpeg once per SIMD level this machine supports
 make fuzz           # each fuzz target for FUZZTIME (default 60s)
 make vet            # go vet: default, purego, both assembly sets, the examples, the benchmarks
 make vet-ports      # go vet for linux/386, arm, riscv64, ppc64le, s390x, loong64, wasm, freebsd
 make cover          # coverage of the whole module (CI measures it with -short)
 go test -short ./...    # fewer inputs in the sweeps: about 15 s on the M5 Pro
 ```
+
+The decoder and the encoder are in `internal/jpeg`, with their tests;
+`jpeg` re-exports their API (its types are aliases of `internal/jpeg`'s)
+and registers the format with `image`.
 
 `-short` keeps every kernel at every level but runs fewer inputs through the
 comparisons. With it the tests cover 98.2% of the module's statements on the
@@ -977,8 +983,8 @@ result stands in for kernels that the run's CPU did not execute.
   Coverage badge at the top and publish the HTML report of
   `go tool cover -html` at
   [lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/).
-- **SIMD levels:** `make levels` on `ubuntu-latest`, the `jpeg` tests once
-  per level the runner's CPU supports.
+- **SIMD levels:** `make levels` on `ubuntu-latest`, the `internal/jpeg`
+  tests once per level the runner's CPU supports.
 - **race:** `go test -race -short`, default and `-tags purego` (the race
   detector does not see the assembly's memory accesses), on Linux amd64 and
   arm64.

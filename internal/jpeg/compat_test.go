@@ -63,7 +63,7 @@ var (
 func corpusFiles(tb testing.TB) []string {
 	tb.Helper()
 	var files []string
-	for _, pat := range []string{"../testdata/*.jpeg", "../testdata/*.jpg", "../testdata/corpus/*.jpeg", "../testdata/bench/*.jpg"} {
+	for _, pat := range []string{"../../testdata/*.jpeg", "../../testdata/*.jpg", "../../testdata/corpus/*.jpeg", "../../testdata/bench/*.jpg"} {
 		m, err := filepath.Glob(pat)
 		if err != nil {
 			tb.Fatal(err)
@@ -285,21 +285,6 @@ func TestCompatDecodeCorpus(t *testing.T) {
 			}
 			compareDecode(t, filepath.Base(f)+"/"+r.name, data, r.mk)
 		}
-	}
-}
-
-// TestCompatDecodeRegistered checks that image.Decode finds a decoder for
-// JPEG data (ours, or image/jpeg's when both are linked in) and that the
-// result is the same.
-func TestCompatDecodeRegistered(t *testing.T) {
-	data := readFile(t, "../testdata/video-001.jpeg")
-	m, name, err := image.Decode(bytes.NewReader(data))
-	if err != nil || name != "jpeg" {
-		t.Fatalf("image.Decode: %v, %q", err, name)
-	}
-	want, _ := std.Decode(bytes.NewReader(data))
-	if d := diffImages(m, want); d != "" {
-		t.Fatal(d)
 	}
 }
 

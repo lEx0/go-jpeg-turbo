@@ -25,7 +25,7 @@ package jpeg
 // same inputs. The MB/s column is megapixels per second (SetBytes is the
 // pixel count). Compare with benchstat:
 //
-//	go test -run '^$' -bench 'Compat' -count 10 ./jpeg > new.txt
+//	go test -run '^$' -bench 'Compat' -count 10 ./internal/jpeg > new.txt
 //	benchstat -col /impl new.txt
 
 import (
@@ -38,13 +38,13 @@ import (
 )
 
 var benchDecodeFiles = []struct{ name, path string }{
-	{"420q75_960x1280", "../testdata/bench/photo-960x1280-q75-420.jpg"},
-	{"444q92_960x1280", "../testdata/photo-960x1280.jpg"},
-	{"422q92rst_960x1280", "../testdata/bench/photo-960x1280-q92-422-rst.jpg"},
-	{"420q85prog_960x1280", "../testdata/bench/photo-960x1280-q85-420-prog.jpg"},
-	{"420q85_1920x2560", "../testdata/bench/photo-1920x2560-q85-420.jpg"},
-	{"grayq85_1920x2560", "../testdata/bench/photo-1920x2560-q85-gray.jpg"},
-	{"444_1750x697", "../testdata/logo-1750x697.jpg"},
+	{"420q75_960x1280", "../../testdata/bench/photo-960x1280-q75-420.jpg"},
+	{"444q92_960x1280", "../../testdata/photo-960x1280.jpg"},
+	{"422q92rst_960x1280", "../../testdata/bench/photo-960x1280-q92-422-rst.jpg"},
+	{"420q85prog_960x1280", "../../testdata/bench/photo-960x1280-q85-420-prog.jpg"},
+	{"420q85_1920x2560", "../../testdata/bench/photo-1920x2560-q85-420.jpg"},
+	{"grayq85_1920x2560", "../../testdata/bench/photo-1920x2560-q85-gray.jpg"},
+	{"444_1750x697", "../../testdata/logo-1750x697.jpg"},
 }
 
 var benchImpls = []struct {
@@ -78,7 +78,7 @@ func BenchmarkCompatDecode(b *testing.B) {
 }
 
 func BenchmarkCompatEncode(b *testing.B) {
-	src, err := std.Decode(bytes.NewReader(readFile(b, "../testdata/photo-960x1280.jpg")))
+	src, err := std.Decode(bytes.NewReader(readFile(b, "../../testdata/photo-960x1280.jpg")))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func BenchmarkCompatEncode(b *testing.B) {
 	draw.Draw(nrgba, bounds, src, bounds.Min, draw.Src)
 	gray := image.NewGray(bounds)
 	draw.Draw(gray, bounds, src, bounds.Min, draw.Src)
-	ycc420, err := std.Decode(bytes.NewReader(readFile(b, "../testdata/bench/photo-960x1280-q75-420.jpg")))
+	ycc420, err := std.Decode(bytes.NewReader(readFile(b, "../../testdata/bench/photo-960x1280-q75-420.jpg")))
 	if err != nil {
 		b.Fatal(err)
 	}

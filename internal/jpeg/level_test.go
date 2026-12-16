@@ -26,8 +26,8 @@ package jpeg
 // default, cpuinfo.Max) selects the level of both internal/dct and
 // internal/ycc for every test, fuzz target and benchmark of this package:
 //
-//	JPEG_TURBO_LEVEL=sse41 go test ./jpeg
-//	make levels    # go test ./jpeg at every level the machine supports
+//	JPEG_TURBO_LEVEL=sse41 go test ./internal/jpeg
+//	make levels    # go test ./internal/jpeg at every level the machine supports
 //
 // On arm64 and with -tags purego the kernels are fixed by the build (NEON
 // or portable Go) and only go is accepted on arm64; the levels are then
@@ -151,8 +151,8 @@ func TestLevelEnv(t *testing.T) {
 // that reach every such path, compares each kernel at the level under test
 // with its *Ref, and classifies the input in Go (lvlHit), which makes each
 // path a coverage edge the fuzzer can steer by. TestLevelKernelPaths
-// checks that its seeds alone reach every path, so that go test ./jpeg
-// runs each of them at every JPEG_TURBO_LEVEL.
+// checks that its seeds alone reach every path, so that go test
+// ./internal/jpeg runs each of them at every JPEG_TURBO_LEVEL.
 
 // The paths lvlHit records, as the kernels see their input.
 const (

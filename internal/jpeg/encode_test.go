@@ -1239,7 +1239,7 @@ func FuzzEncLayout(f *testing.F) {
 // BenchmarkEncEntropy codes real quantized blocks: ours against image/jpeg's
 // emit.
 func BenchmarkEncEntropy(b *testing.B) {
-	src, err := std.Decode(bytes.NewReader(readFile(b, "../testdata/photo-960x1280.jpg")))
+	src, err := std.Decode(bytes.NewReader(readFile(b, "../../testdata/photo-960x1280.jpg")))
 	if err != nil {
 		b.Fatal(err)
 	}

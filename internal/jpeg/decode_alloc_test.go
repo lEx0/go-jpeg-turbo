@@ -86,10 +86,10 @@ func TestDecAllocs(t *testing.T) {
 		files = append(files, "bench/photo-1920x2560-q85-420.jpg", "bench/photo-1920x2560-q85-gray.jpg")
 	}
 	for _, f := range files {
-		in = append(in, input{filepath.Base(f), readFile(t, filepath.Join("../testdata", f))})
+		in = append(in, input{filepath.Base(f), readFile(t, filepath.Join("../../testdata", f))})
 	}
 	for _, f := range []string{"video-001.jpeg", "video-001.progressive.jpeg", "video-005.gray.jpeg", "video-005.gray.q50.progressive.jpeg"} {
-		data := readFile(t, filepath.Join("../testdata", f))
+		data := readFile(t, filepath.Join("../../testdata", f))
 		for _, sz := range [][2]int{{2048, 2048}, {2047, 1153}} {
 			in = append(in, input{filepath.Base(f) + "@" + itoa(sz[0]) + "x" + itoa(sz[1]), dsPatchSize(data, sz[0], sz[1])})
 		}

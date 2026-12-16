@@ -185,8 +185,8 @@ jobs:
           go vet ./...
           go vet -tags purego ./...
           go test -short ./...
-      # The guard-page tests (internal/dct, internal/ycc, jpeg) need mmap
-      # and mprotect and are built on Linux and macOS only.
+      # The guard-page tests (internal/dct, internal/ycc, internal/jpeg)
+      # need mmap and mprotect and are built on Linux and macOS only.
       - name: Test
         run: |
           # shellcheck disable=SC2086 # split into flags
@@ -384,9 +384,9 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   levels:
-    # go test ./jpeg once per JPEG_TURBO_LEVEL the runner supports (make
-    # levels): the comparisons with image/jpeg through each level's
-    # kernels, which the test job runs at the highest level only
+    # go test ./internal/jpeg once per JPEG_TURBO_LEVEL the runner
+    # supports (make levels): the comparisons with image/jpeg through each
+    # level's kernels, which the test job runs at the highest level only
     # (internal/dct and internal/ycc test every level themselves). Levels
     # the CPU lacks are not run, and the tests that need one skip. The
     # CPU differs from run to run, and the job logs it: GitHub's amd64
@@ -411,7 +411,7 @@ jobs:
         run: |
           grep -m1 'model name' /proc/cpuinfo
           go test -v -run TestLevelsConsistent ./internal/cpuinfo
-      - name: Test ./jpeg at every level
+      - name: Test ./internal/jpeg at every level
         run: make levels
 
   race:
@@ -423,7 +423,7 @@ jobs:
         # the runners' C toolchain provides.
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    # Nearly all of the time is the jpeg tests on one thread.
+    # Nearly all of the time is the internal/jpeg tests on one thread.
     timeout-minutes: 40
     env:
       CGO_ENABLED: "1"
@@ -439,8 +439,9 @@ jobs:
       # slower and gains little from their full size (the codec runs on
       # the calling goroutine; TestEncConcurrent, TestConcurrent and
       # TestReentrant cover concurrent and re-entrant use).
-      # The jpeg tests imply -short under -race anyway (raceShort), and
-      # internal/ycc converts a sample of its exhaustive inputs.
+      # The internal/jpeg tests imply -short under -race anyway
+      # (raceShort), and internal/ycc converts a sample of its exhaustive
+      # inputs.
       - name: Test with the race detector
         run: go test -race -short -timeout 30m ./...
       # Memory accesses made by assembly are invisible to the race

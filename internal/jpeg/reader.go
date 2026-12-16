@@ -2,7 +2,12 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package jpeg implements a JPEG image decoder and encoder.
+// Package jpeg implements the JPEG decoder and encoder of
+// github.com/lEx0/go-jpeg-turbo/jpeg, which re-exports this package's API
+// (its types are aliases of this package's) and registers the "jpeg"
+// format with package image. This package does not register it: other
+// packages of the module import it, and importing them must not add a
+// second "jpeg" decoder to the registry.
 //
 // JPEG is defined in ITU-T T.81: https://www.w3.org/Graphics/JPEG/itu-t81.pdf.
 package jpeg
@@ -880,8 +885,4 @@ func DecodeConfig(r io.Reader) (image.Config, error) {
 		}, nil
 	}
 	return image.Config{}, FormatError("missing SOF marker")
-}
-
-func init() {
-	image.RegisterFormat("jpeg", "\xff\xd8", Decode, DecodeConfig)
 }

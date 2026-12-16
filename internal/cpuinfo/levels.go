@@ -22,8 +22,8 @@
 //go:build ignore
 
 // Command levels prints the SIMD levels this machine supports, one per
-// line, Go first (the values of JPEG_TURBO_LEVEL that the jpeg tests
-// accept here). make levels runs it as
+// line, Go first (the values of JPEG_TURBO_LEVEL that the internal/jpeg
+// tests accept here). make levels runs it as
 //
 //	go run internal/cpuinfo/levels.go
 package main
