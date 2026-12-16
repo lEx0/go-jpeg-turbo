@@ -24,7 +24,7 @@ package jpeg
 // Tests of the extended encoder (x_enc*.go): the layouts of jpeg.Encode
 // give its bytes, errors and panics, through jpeg.Encode and through the
 // generated strip pipeline; the other layouts give the bytes of the
-// reference encoder (x_enc_ref_test.go, C-E0); the header helpers, the
+// reference encoder (package encref, C-E0); the header helpers, the
 // routing, the context, Append and allocations.
 
 import (
@@ -463,7 +463,7 @@ func TestXEncRoute(t *testing.T) {
 			l, core, ok := xEncRoute(m, sub)
 			want := xRefLayoutOf(m, sub)
 			auto := xRefLayoutOf(m, XSubsamplingAuto)
-			if !ok || (xRefLayout{int(l.nComp), int(l.h), int(l.v)}) != want || core != (want == auto) {
+			if !ok || (xRefLayout{N: int(l.nComp), H: int(l.h), V: int(l.v)}) != want || core != (want == auto) {
 				t.Errorf("%s/%v: %v core=%v ok=%v, want %v core=%v", name, sub, l, core, ok, want, want == auto)
 			}
 		}
