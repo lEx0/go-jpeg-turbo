@@ -2,9 +2,14 @@ Copyright (c) 2026 Amangeldy Kadyl. MIT License (see LICENSE).
 
 The jpeg and internal/jpeg packages are derived from the Go standard
 library's image/jpeg (Go 1.27), and internal/imageutil and internal/dct
-contain code copied from it. Source files carrying the
-"Copyright ... The Go Authors" header are distributed under the following
-license:
+contain code copied from it. So do files of the extended API that carry
+this project's MIT header: the x_*.go files of internal/jpeg that fork
+functions of its decoder and encoder (x_output.go, x_bands.go,
+x_prog_kern.go, and x_enc_strip_gen.go, which _tools/genstrip generates
+from the encoder), and internal/encref, which uses image/jpeg's bit
+writer and block coder. Source files carrying the
+"Copyright ... The Go Authors" header, and that code in the others, are
+distributed under the following license:
 
 Copyright 2009 The Go Authors.
 
@@ -37,6 +42,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 internal/workers, internal/bufpool and internal/ctxio are adapted from
 go-webp v2.1.0 (https://github.com/kolesa-team/go-webp), Copyright (c) 2019
 Amangeldy Kadyl, MIT License; the adapted files keep its license header.
+xSpare in internal/jpeg/x_padding.go is go-webp's spare (decoder/into.go),
+and the API of package jpegdec follows go-webp's decoder.
 
 internal/ljref/gen.go is a Go translation of jpeg_gen_optimal_table and of
 the table checks of jpeg_make_c_derived_tbl from libjpeg-turbo 3.2.0
