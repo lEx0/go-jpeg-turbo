@@ -27,6 +27,7 @@ import (
 	"debug/macho"
 	"debug/pe"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -89,18 +90,21 @@ func init() {
 // are inlined and go tool nm shows no symbol of them, and even if it only
 // asserts the type. The interface xHooks and xScan, the type of its scan
 // method's parameter, are in every build: the decoder's ext field has
-// type xHooks (H1).
+// type xHooks (H1). So is any code that their type descriptors reach,
+// such as the equality function that the compiler generates for a
+// comparable type: G5 checks the generated functions apart (genSymbols).
 var g5Types = []string{"extState", "XDecoder"}
 
 // g5Budget is how much the drop-in program may grow over the base's: a
 // fraction of the base's file size, applied to the growth of its content
-// (contentSize). The file size moves in whole pages of the segments
-// (16 KiB on darwin/arm64, more than the budget of about 12 KiB), so it
-// can jump past the budget for a few bytes of code, or hide a growth
-// under it, depending on where the base's segments end. On darwin/arm64
-// at phase 0, the program grows by 1616 B with go1.27.1 and by 18128 B
-// with go1.27.1 and a runtime patch that makes every program a little
-// smaller, for 5412 B and 5748 B of content.
+// (contentSize) in builds with -trimpath. The file size moves in whole
+// pages of the segments (16 KiB on darwin/arm64, more than the budget of
+// about 12 KiB), so it can jump past the budget for a few bytes of code,
+// or hide a growth under it, depending on where the base's segments end.
+// At phase 0 the content grows by 6190 B on darwin/arm64 and 7566 B on
+// amd64, with go1.27.1 and with a patched go1.27.1 in another directory
+// alike; the arm64 file grows by 1600 B with the first and by 18112 B
+// with the second, whose base ends 16 KiB lower.
 const g5Budget = 0.005
 
 // g5Targets are the builds that G5 checks, with the sizes in the spec
@@ -150,7 +154,13 @@ func gateG5(base, cur *tree, work string) result {
 			fail(tg.goarch+": "+format, args...)
 		}
 
-		// The size, against the same program at the base.
+		// The size, against the same program at the base. The budget
+		// applies to builds with -trimpath: without it, the line tables
+		// and DWARF hold the file names of the sources under the two
+		// checkouts' directories, and the content would grow or shrink by
+		// about 24 B per character of difference in their lengths, not
+		// with the code. The file sizes come from builds with the default
+		// flags, as the spec's baselines were built.
 		sb, err := buildProgram(base, env, work, "")
 		if err != nil {
 			failed("%v", err)
@@ -161,9 +171,19 @@ func gateG5(base, cur *tree, work string) result {
 			failed("%v", err)
 			continue
 		}
+		tb, err := buildProgram(base, env, work, "trimpath", "-trimpath")
+		if err != nil {
+			failed("%v", err)
+			continue
+		}
+		tn, err := buildProgram(cur, env, work, "trimpath", "-trimpath")
+		if err != nil {
+			failed("%v", err)
+			continue
+		}
 		delta := sn.size - sb.size
 		pct := 100 * float64(delta) / float64(sb.size)
-		cdelta := sn.content - sb.content
+		cdelta := tn.content - tb.content
 		limit := int64(float64(sb.size) * g5Budget)
 		verdict := "ok"
 		if cdelta > limit {
@@ -172,8 +192,8 @@ func gateG5(base, cur *tree, work string) result {
 				cdelta, 100*float64(cdelta)/float64(sb.size), limit, 100*g5Budget, sb.size)
 		}
 		fmt.Printf("file:    base %d B, working tree %d B: %+d B (%+.3f%%)\n", sb.size, sn.size, delta, pct)
-		fmt.Printf("content: base %d B, working tree %d B: %+d B (%+.3f%% of the base's file), budget %+d B (%.1f%%): %s\n",
-			sb.content, sn.content, cdelta, 100*float64(cdelta)/float64(sb.size), limit, 100*g5Budget, verdict)
+		fmt.Printf("content (-trimpath): base %d B, working tree %d B: %+d B (%+.3f%% of the base's file), budget %+d B (%.1f%%): %s\n",
+			tb.content, tn.content, cdelta, 100*float64(cdelta)/float64(sb.size), limit, 100*g5Budget, verdict)
 		spec := fmt.Sprintf("%+d B (%+.3f%%) against the spec's %d B", sn.size-tg.spec, 100*float64(sn.size-tg.spec)/float64(tg.spec), tg.spec)
 		if runtime.GOOS != "darwin" {
 			spec = "the spec's sizes are of darwin builds"
@@ -189,6 +209,27 @@ func gateG5(base, cur *tree, work string) result {
 		fmt.Printf("type names %s: %d found\n", strings.Join(types, ", "), len(found))
 		if len(found) > 0 {
 			failed("the drop-in program holds the type %s of the extended code", strings.Join(found, ", "))
+		}
+
+		// The functions that the compiler generates, new in the working
+		// tree. Their names (type:.eq.M20K4M32) give a type's memory
+		// layout, not the type, so the extended code's pattern cannot see
+		// them; one of a type of the extended code is linked into every
+		// program if xHooks reaches the type (a hook's parameter).
+		norm := newNormaliser(cur.mod.Module.Path)
+		gb, gerr := genSyms(work, tb.bin, norm)
+		gn, nerr := genSyms(work, tn.bin, norm)
+		if err := errors.Join(gerr, nerr); err != nil {
+			failed("%v", err)
+			continue
+		}
+		_, added := setDiff(gb, gn)
+		fmt.Printf("generated equality and hash functions: base %d, working tree %d, %d new\n", len(gb), len(gn), len(added))
+		printList("", added)
+		if len(added) > 0 {
+			failed("the drop-in program links %d generated equality or hash function(s) that the base's does not, such as %s: "+
+				"a comparable type that a hook's signature reaches (give it a field _ [0]func()), or a comparable type of the core that is new or changed its layout",
+				len(added), added[0])
 		}
 
 		// The extended code's symbols, without inlining.
@@ -263,10 +304,25 @@ type program struct {
 // were built (module binsize, a replace to the checkout, the default
 // flags), with the build flags flags. The binary is named after t, the
 // architecture and variant.
+//
+// The replace names t's directory through a symbolic link, ./src, so that
+// the path that the build information records for the replacement (twice
+// in the binary, -trimpath or not) is the same for every tree: with the
+// checkout's own path, the content would differ by twice the difference
+// in the lengths of the two checkouts' paths, plus alignment.
 func buildProgram(t *tree, env []string, work, variant string, flags ...string) (program, error) {
 	dir := filepath.Join(work, t.label)
 	if err := os.MkdirAll(filepath.Join(dir, "dropin"), 0o777); err != nil {
 		return program{}, err
+	}
+	src := filepath.Join(dir, "src")
+	if l, err := os.Readlink(src); err != nil || l != t.dir {
+		if err := os.Remove(src); err != nil && !os.IsNotExist(err) {
+			return program{}, err
+		}
+		if err := os.Symlink(t.dir, src); err != nil {
+			return program{}, err
+		}
 	}
 	mod := t.mod.Module.Path
 	var gomod strings.Builder
@@ -278,7 +334,7 @@ func buildProgram(t *tree, env []string, work, variant string, flags ...string) 
 		}
 		gomod.WriteString(")\n")
 	}
-	fmt.Fprintf(&gomod, "\nreplace %s => %s\n", mod, t.dir)
+	fmt.Fprintf(&gomod, "\nreplace %s => ./src\n", mod)
 	gosum, err := os.ReadFile(filepath.Join(t.dir, "go.sum"))
 	if err != nil && !os.IsNotExist(err) {
 		return program{}, err
@@ -368,6 +424,23 @@ func nmSyms(work, bin string, ext, mod *regexp.Regexp) (extSyms, modSyms []strin
 	return grepSyms(string(out), ext), grepSyms(string(out), mod), nil
 }
 
+// genSyms returns the generated equality and hash functions of the
+// binary bin (genSymbols), sorted and without repeats, with the package
+// paths in their names normalised by norm: the codec is jpeg at the
+// base of phase 0 and internal/jpeg after it.
+func genSyms(work, bin string, norm *normaliser) ([]string, error) {
+	out, err := goCmd(work, nil, "tool", "nm", bin)
+	if err != nil {
+		return nil, err
+	}
+	syms := grepSyms(string(out), genSymbols)
+	for i, s := range syms {
+		syms[i] = norm.str(s)
+	}
+	slices.Sort(syms)
+	return slices.Compact(syms), nil
+}
+
 // grepFile returns the strings of list that the file name holds.
 func grepFile(name string, list []string) ([]string, error) {
 	b, err := os.ReadFile(name)
@@ -421,8 +494,13 @@ func writeControl(t *tree, work string) (pkg, overlay string, err error) {
 	if err := os.WriteFile(src, fmt.Appendf(nil, g5Control, pkg), 0o666); err != nil {
 		return "", "", err
 	}
+	// The builds see the tree through buildProgram's link, src; the
+	// tree's own path is there too, for a build that names it.
 	ov, err := json.Marshal(map[string]map[string]string{
-		"Replace": {filepath.Join(dir, "zz_gates_control.go"): src},
+		"Replace": {
+			filepath.Join(work, t.label, "src", t.codec, "zz_gates_control.go"): src,
+			filepath.Join(dir, "zz_gates_control.go"):                           src,
+		},
 	})
 	if err != nil {
 		return "", "", err
@@ -438,6 +516,12 @@ func writeControl(t *tree, work string) (pkg, overlay string, err error) {
 func extSymbols(path string) *regexp.Regexp {
 	return regexp.MustCompile(regexp.QuoteMeta(path) + `\.(?:\(\*?)?(?:x|X|ext|NewX)`)
 }
+
+// genSymbols matches the equality and hash functions that the compiler
+// generates for comparable types, named after the type or after its
+// memory layout (type:.eq.M20K4M32: 20 bytes of memory, 4 to skip, 32 of
+// memory).
+var genSymbols = regexp.MustCompile(`^type:\.(?:eq|hash)\.`)
 
 // grepSyms returns the names of the symbols in go tool nm's output that
 // re matches.

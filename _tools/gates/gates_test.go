@@ -236,6 +236,31 @@ func TestExtSymbols(t *testing.T) {
 	}
 }
 
+// TestGenSymbols checks the pattern of the generated equality and hash
+// functions: by layout or by type, and nothing else of the types.
+func TestGenSymbols(t *testing.T) {
+	nm := ` 100076660 T type:.eq.M20K4M32
+ 100076700 T type:.hash.github.com/lEx0/go-jpeg-turbo/internal/jpeg.key
+ 100076800 T type:.eq.[2]interface {}
+ 100076900 R type:*github.com/lEx0/go-jpeg-turbo/internal/jpeg.xScan
+ 100076a00 R type:github.com/lEx0/go-jpeg-turbo/internal/jpeg.xScan
+ 100076b00 R type:.eqfunc.M20K4M32
+ 100076c00 T github.com/lEx0/go-jpeg-turbo/internal/jpeg.type.eq
+`
+	got := grepSyms(nm, genSymbols)
+	want := []string{
+		"type:.eq.M20K4M32",
+		"type:.eq.[2]interface {}",
+		"type:.hash.github.com/lEx0/go-jpeg-turbo/internal/jpeg.key",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%q, want\n%q", got, want)
+	}
+	if got, want := newNormaliser(testModule).str(got[2]), "type:.hash.jpeg.key"; got != want {
+		t.Errorf("normalised: %q, want %q", got, want)
+	}
+}
+
 func TestSetDiff(t *testing.T) {
 	a, b := setDiff([]string{"x", "y", "y", "z"}, []string{"y", "w", "x", "x"})
 	if want := []string{"y", "z"}; !slices.Equal(a, want) {

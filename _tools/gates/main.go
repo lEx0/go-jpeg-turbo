@@ -38,9 +38,13 @@
 //	    names, links no x-, X- or ext-prefixed function of the codec
 //	    package (go tool nm, of a build without inlining in the codec), and
 //	    grows by at most 0.5% over the same program built now at the base
-//	    ref (its sections, without the padding of the segments to pages:
-//	    see g5Budget). Control builds that make NewXDecoder reachable must
-//	    show the names and the symbols, or the checks are blind.
+//	    ref (its sections, without the padding of the segments to pages,
+//	    in builds with -trimpath, so that the checkouts' paths do not
+//	    count: see g5Budget), and links no generated equality or hash
+//	    function that the base's does not (one of a type of the extended
+//	    code is linked if a hook's signature reaches the type). Control
+//	    builds that make NewXDecoder reachable must show the names and the
+//	    symbols, or the checks are blind.
 //	g6  the fork sentinel hashes (TestXForkSentinel).
 //	g7  the fast-path counters (TestXCounts).
 //

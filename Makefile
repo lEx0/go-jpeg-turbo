@@ -144,15 +144,15 @@ rosetta:
 # decisions of the hot functions of the codec against GATESBASE, for
 # arm64 and amd64 at GOAMD64=v1 and v3 (cross-compiled); G4, the size of
 # the decoder; G5, no code of the extended API in a program that uses
-# package jpeg alone, and its size (without the padding of the segments
-# to pages) against the same program built at GATESBASE; G6 and G7, their
-# tests. GATESBASE is checked out with git worktree add under a temporary
-# directory and removed afterwards. It is the last commit before phase 0
-# of the extended API until phase 0 is merged, and then its merge commit.
-# GATESFLAGS passes flags and gate names, e.g. make gates
-# GATESFLAGS='-keep -work /tmp/gates g1'. Not here: G2 (benchstat of the
-# codec's benchmarks against the base, on a quiet machine) and G3 (the
-# test targets above and make rosetta).
+# package jpeg alone, and its size (built with -trimpath, without the
+# padding of the segments to pages) against the same program built at
+# GATESBASE; G6 and G7, their tests. GATESBASE is checked out with git
+# worktree add under a temporary directory and removed afterwards. It is
+# the last commit before phase 0 of the extended API until phase 0 is
+# merged, and then its merge commit. GATESFLAGS passes flags and gate
+# names, e.g. make gates GATESFLAGS='-keep -work /tmp/gates g1'. Not here:
+# G2 (benchstat of the codec's benchmarks against the base, on a quiet
+# machine) and G3 (the test targets above and make rosetta).
 GATESBASE ?= 435f5e4
 GATESFLAGS ?=
 gates:
