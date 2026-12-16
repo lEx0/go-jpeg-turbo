@@ -93,9 +93,9 @@ func (d *Decoder) init() {
 // needs them.
 //
 // r is read into one buffer, allocated once when its size is known in
-// advance (a reader with a Len method, such as *bytes.Reader, or a
-// regular *os.File below 1 GiB), and otherwise starting at 64 KiB and
-// doubling as it fills. To decode a []byte without a copy, use
+// advance and below 1 GiB (a reader with a Len method, such as
+// *bytes.Reader, or a regular *os.File), and otherwise starting at 64 KiB
+// and doubling as it fills. To decode a []byte without a copy, use
 // NewDecoderBytes. options may be nil.
 func NewDecoder(r io.Reader, options *Options) (*Decoder, error) {
 	d, err := newDecoder(options)

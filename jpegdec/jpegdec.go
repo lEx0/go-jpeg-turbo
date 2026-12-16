@@ -41,6 +41,19 @@
 // Decoder decodes into the previous result without allocating. The package
 // functions borrow Decoders from a process-wide pool.
 //
+// The API follows the decoder of go-webp v2.1.0
+// (github.com/kolesa-team/go-webp/v2/decoder): NewDecoder, NewDecoderBytes,
+// Options.UseThreads, DecodeInto's contract and the *Context variants are
+// shaped like it. It differs where JPEG or reuse call for it. A Decoder
+// takes one input after another and keeps its memory, where go-webp's
+// decodes only the input it was made for. NewDecoder parses no header and
+// reads r to EOF even when its first bytes are not a JPEG; GetFeatures
+// parses the headers, and fails with jpeg.Decode's error. Options.Limits
+// bound what a decode allocates. Errors are jpeg.Decode's, not wrapped,
+// and a call that its context stops returns ctx.Err() itself. The helpers
+// of UseThreads come from a budget that jpegdec shares with jpegenc, not
+// with go-webp.
+//
 // Importing jpegdec changes nothing in package jpeg, and registers no
 // format with package image. The API is experimental: it may change in a
 // minor release until it is declared stable.
