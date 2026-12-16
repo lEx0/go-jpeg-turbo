@@ -46,8 +46,9 @@ type huffman struct {
 }
 
 // errShortHuffmanData means that an unexpected EOF occurred while decoding
-// Huffman data.
-var errShortHuffmanData = FormatError("short Huffman data")
+// Huffman data. Like errMissingFF00, it is an error holding a FormatError,
+// so that returning it does not allocate.
+var errShortHuffmanData error = FormatError("short Huffman data")
 
 // ensureNBits reads bytes from the byte buffer to ensure that d.bits.n is at
 // least n. For best performance (avoiding function calls inside hot loops),

@@ -248,7 +248,16 @@ func (d *decoder) readByte() (x byte, err error) {
 
 // errMissingFF00 means that readByteStuffedByte encountered an 0xff byte (a
 // marker byte) that wasn't the expected byte-stuffed sequence 0xff, 0x00.
-var errMissingFF00 = FormatError("missing 0xff00 sequence")
+//
+// It is declared as an error holding a FormatError, not as a FormatError,
+// so that returning it does not convert the string into an interface
+// value, which allocates, on every return. Near the end of the
+// entropy-coded data of a scan or of a restart interval, decodeHuffman
+// reads ahead into the marker that follows for nearly every symbol and
+// gets this error back, which it tolerates: 191 times per Decode of a
+// 960x1280 4:4:4 photo. The value, and so what the callers see, is the
+// same.
+var errMissingFF00 error = FormatError("missing 0xff00 sequence")
 
 // readByteStuffedByte is like readByte but is for byte-stuffed Huffman data.
 func (d *decoder) readByteStuffedByte() (x byte, err error) {
