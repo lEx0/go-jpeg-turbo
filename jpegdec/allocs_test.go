@@ -1,0 +1,163 @@
+// The MIT License (MIT)
+//
+// Copyright (c) 2026 Amangeldy Kadyl
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of
+// this software and associated documentation files (the "Software"), to deal in
+// the Software without restriction, including without limitation the rights to
+// use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+// the Software, and to permit persons to whom the Software is furnished to do so,
+// subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+// FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+// COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+// IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+// CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+package jpegdec_test
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"path/filepath"
+	"testing"
+
+	"github.com/lEx0/go-jpeg-turbo/jpegdec"
+)
+
+// allocFiles are inputs of every kind for the allocation counts.
+var allocFiles = []string{
+	"../testdata/video-001.q50.420.progressive.jpeg",
+	"../testdata/video-001.q50.411.jpeg",
+	"../testdata/video-001.cmyk.jpeg",
+	"../testdata/video-005.gray.q50.2x2.progressive.jpeg",
+	"../testdata/corpus/photo17x15_rgbprog.jpeg",
+	"../testdata/video-001.q50.221122.jpeg",
+	"../testdata/bench/photo-960x1280-q92-422-rst.jpg",
+}
+
+// TestAllocs checks the Decoder's documented claim: once warm, Reset (from
+// a reader whose input fits in the memory kept) or ResetBytes, followed
+// by DecodeIntoNative, DecodeInto or DecodeIntoRGBA into the result of the
+// same call for the same input, allocates nothing without UseThreads, with
+// no ctx or a cancellable one; and the package functions, warm, allocate
+// at most a few objects per call.
+func TestAllocs(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector changes the allocations")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, f := range allocFiles {
+		data := readFile(t, f)
+		name := filepath.Base(f)
+		r := bytes.NewReader(data)
+		d := new(jpegdec.Decoder)
+		d.ResetBytes(data)
+		native, err := d.DecodeIntoNative(nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		nrgba, err := d.DecodeInto(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rgba, err := d.DecodeIntoRGBA(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			name string
+			f    func() error
+		}{
+			{"ResetBytes, DecodeIntoNative", func() error {
+				d.ResetBytes(data)
+				_, err := d.DecodeIntoNative(native)
+				return err
+			}},
+			{"Reset, DecodeIntoNative", func() error {
+				r.Reset(data)
+				if err := d.Reset(r); err != nil {
+					return err
+				}
+				_, err := d.DecodeIntoNative(native)
+				return err
+			}},
+			{"Reset, DecodeIntoNativeContext", func() error {
+				r.Reset(data)
+				if err := d.Reset(r); err != nil {
+					return err
+				}
+				_, err := d.DecodeIntoNativeContext(ctx, native)
+				return err
+			}},
+			{"ResetBytes, DecodeInto", func() error {
+				d.ResetBytes(data)
+				_, err := d.DecodeInto(nrgba)
+				return err
+			}},
+			{"ResetBytes, DecodeIntoContext", func() error {
+				d.ResetBytes(data)
+				_, err := d.DecodeIntoContext(ctx, nrgba)
+				return err
+			}},
+			{"Reset, DecodeIntoRGBA", func() error {
+				r.Reset(data)
+				if err := d.Reset(r); err != nil {
+					return err
+				}
+				_, err := d.DecodeIntoRGBA(rgba)
+				return err
+			}},
+			{"ResetBytes, DecodeIntoRGBAContext", func() error {
+				d.ResetBytes(data)
+				_, err := d.DecodeIntoRGBAContext(ctx, rgba)
+				return err
+			}},
+		} {
+			var err error
+			if n := testing.AllocsPerRun(10, func() { err = c.f() }); n != 0 || err != nil {
+				t.Errorf("%s: %s: %v allocations, error %v", name, c.name, n, err)
+			}
+		}
+
+		// The package functions: the Decoder comes from the pool, the
+		// input is read into its memory, dst is reused.
+		pkgNRGBA, err := jpegdec.DecodeInto(bytes.NewReader(data), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pkgNative image.Image
+		if pkgNative, err = jpegdec.DecodeIntoNative(bytes.NewReader(data), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			name string
+			f    func() error
+		}{
+			{"package DecodeInto", func() error {
+				r.Reset(data)
+				_, err := jpegdec.DecodeInto(r, pkgNRGBA, nil)
+				return err
+			}},
+			{"package DecodeIntoNativeContext", func() error {
+				r.Reset(data)
+				_, err := jpegdec.DecodeIntoNativeContext(ctx, r, pkgNative, nil)
+				return err
+			}},
+		} {
+			var err error
+			if n := testing.AllocsPerRun(10, func() { err = c.f() }); n > 2 || err != nil {
+				t.Errorf("%s: %s: %v allocations, error %v", name, c.name, n, err)
+			} else {
+				t.Logf("%s: %s: %v allocations", name, c.name, n)
+			}
+		}
+	}
+}
