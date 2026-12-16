@@ -37,6 +37,8 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
+	"unsafe"
 
 	"github.com/lEx0/go-jpeg-turbo/internal/ctxio"
 )
@@ -1127,5 +1129,90 @@ func TestXAllocsWarm(t *testing.T) {
 				t.Errorf("%s (ctx %v): %v allocations per Reset and decodes", name, c != nil, a)
 			}
 		}
+	}
+}
+
+// TestXZeroThresholdsForTest checks that XZeroThresholdsForTest, the
+// thresholds switch of packages jpegdec and jpegenc, zeroes every
+// threshold that xThresholds names (TestXZeroThresholds checks those
+// against x_knobs.go), and that its restore function puts them back.
+func TestXZeroThresholdsForTest(t *testing.T) {
+	ints, durations := xThresholds()
+	oldInts, oldDurations := map[string]int{}, map[string]time.Duration{}
+	for n, p := range ints {
+		oldInts[n] = *p
+	}
+	for n, p := range durations {
+		oldDurations[n] = *p
+	}
+	restore := XZeroThresholdsForTest()
+	for n, p := range ints {
+		if *p != 0 {
+			t.Errorf("%s = %d after XZeroThresholdsForTest", n, *p)
+		}
+	}
+	for n, p := range durations {
+		if *p != 0 {
+			t.Errorf("%s = %v after XZeroThresholdsForTest", n, *p)
+		}
+	}
+	restore()
+	for n, p := range ints {
+		if *p != oldInts[n] {
+			t.Errorf("%s = %d after restore, want %d", n, *p, oldInts[n])
+		}
+	}
+	for n, p := range durations {
+		if *p != oldDurations[n] {
+			t.Errorf("%s = %v after restore, want %v", n, *p, oldDurations[n])
+		}
+	}
+}
+
+// TestXRetained checks Retained against the memory that an XDecoder
+// holds after decodes of each kind: its own size, the copy of Reset's
+// input, the kept planes, coefficients and masks, and the fast Huffman
+// tables.
+func TestXRetained(t *testing.T) {
+	x := NewXDecoder()
+	if got, want := x.Retained(), int64(unsafe.Sizeof(XDecoder{})); got != want {
+		t.Fatalf("new XDecoder: Retained = %d, want %d", got, want)
+	}
+	var nrgba *image.NRGBA
+	prev := x.Retained()
+	for _, f := range []string{
+		"../../testdata/video-001.q50.420.jpeg",
+		"../../testdata/video-001.q50.420.progressive.jpeg",
+		"../../testdata/video-001.cmyk.jpeg",
+		"../../testdata/bench/photo-960x1280-q85-420-prog.jpg",
+	} {
+		data := readFile(t, f)
+		if err := xReset(x, nil, bytes.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if nrgba, err = x.DecodeInto(nil, nrgba); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		s := &x.ext
+		want := int64(unsafe.Sizeof(XDecoder{})) + int64(cap(s.own))
+		for i := range s.pl {
+			want += int64(cap(s.pl[i])) + 256*int64(cap(s.coef[i])) + 8*int64(cap(s.nz[i]))
+		}
+		for tc := range x.d.huff {
+			for th := range x.d.huff[tc] {
+				if x.d.huff[tc][th].decLUT != nil {
+					want += int64(unsafe.Sizeof(decLUT{}))
+				}
+			}
+		}
+		got := x.Retained()
+		if got != want {
+			t.Errorf("%s: Retained = %d, want %d", f, got, want)
+		}
+		if got < prev {
+			t.Errorf("%s: Retained = %d, less than the %d before: memory was dropped", f, got, prev)
+		}
+		prev = got
 	}
 }

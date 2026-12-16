@@ -30,6 +30,8 @@ import (
 	"image"
 	"io"
 	"strconv"
+	"time"
+	"unsafe"
 )
 
 // XContext is the part of a context.Context that a decode uses; package
@@ -232,6 +234,65 @@ func (x *XDecoder) SetLimits(l XLimits) {
 // decodes only record it for now: the stages that borrow helpers read it.
 func (x *XDecoder) SetUseThreads(on bool) {
 	x.ext.useThreads = on
+}
+
+// Retained returns the bytes of memory that x holds between decodes: the
+// XDecoder itself, the copy of the input that Reset made, the planes, the
+// coefficients and the masks that it keeps, and the fast Huffman tables.
+// Package jpegdec charges its pooled XDecoders with it against the budget
+// of internal/bufpool. The input of ResetBytes is the caller's and does
+// not count.
+func (x *XDecoder) Retained() int64 {
+	s := &x.ext
+	n := int64(unsafe.Sizeof(*x)) + int64(cap(s.own))
+	for i := range s.pl {
+		n += int64(cap(s.pl[i]))
+		n += int64(cap(s.coef[i]))*int64(unsafe.Sizeof(block{})) + int64(cap(s.nz[i]))*int64(unsafe.Sizeof(uint64(0)))
+	}
+	for tc := range x.d.huff {
+		for th := range x.d.huff[tc] {
+			if x.d.huff[tc][th].decLUT != nil {
+				n += int64(unsafe.Sizeof(decLUT{}))
+			}
+		}
+	}
+	return n
+}
+
+// XZeroThresholdsForTest sets every threshold of x_knobs.go to 0, so that
+// each stage of the extended decoder and encoder takes inputs of any size,
+// and returns a function that restores them. It is for the tests of
+// packages jpegdec and jpegenc, which cannot reach the variables (the
+// tests of this package use xZeroThresholds): the thresholds are plain
+// variables, so neither call may run while a decode or an encode does.
+// TestXZeroThresholdsForTest checks that it covers the thresholds that
+// xThresholds names, which TestXZeroThresholds checks against x_knobs.go.
+func XZeroThresholdsForTest() (restore func()) {
+	ints := [...]*int{
+		&xRSTMinIntervals, &xPipeMinBlocks, &xConvMinRows,
+		&xProgPipeMinScans, &xProgPipeMinBlocks,
+		&xEncMinBands, &xEncMinBandRows,
+	}
+	durations := [...]*time.Duration{
+		&xMinWork, &xMinWorkPerHelper, &xBandsMinRecon,
+		&xEncMinBandWork, &xEncProgMinScanWork,
+	}
+	var oldInts [len(ints)]int
+	var oldDurations [len(durations)]time.Duration
+	for i, p := range ints {
+		oldInts[i], *p = *p, 0
+	}
+	for i, p := range durations {
+		oldDurations[i], *p = *p, 0
+	}
+	return func() {
+		for i, p := range ints {
+			*p = oldInts[i]
+		}
+		for i, p := range durations {
+			*p = oldDurations[i]
+		}
+	}
 }
 
 // Reset makes the bytes that readAll returns the input of the decodes
