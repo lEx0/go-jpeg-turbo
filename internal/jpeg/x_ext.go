@@ -87,6 +87,13 @@ type xHooks interface {
 // arguments of decScanSeq and decScanProg. It is passed by value (see
 // processSOS).
 type xScan struct {
+	// The field of size zero makes xScan non-comparable, so that the
+	// compiler generates no equality function for it. The descriptor of
+	// xHooks, which every program that decodes links (the decoder's ext
+	// field), reaches xScan's through the scan method's signature, and
+	// would otherwise link that function, code of the extended decoder,
+	// into the drop-in programs (G5 checks for it).
+	_                [0]func()
 	nComp            int
 	comps            [maxComponents]decScanComp
 	mxx, myy         int
