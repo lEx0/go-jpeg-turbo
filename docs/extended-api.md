@@ -741,9 +741,10 @@ func (x *extState) scanPipe(d *decoder, s *xScan) (done bool, err error)   // x_
 func (x *extState) scanProg(d *decoder, s *xScan) error                    // x_prog_kern.go: stub calls d.decScanProg
 func (x *extState) progRecord(d *decoder, s *xScan) (done bool, err error) // x_prog_record.go: stub false
 func (x *extState) progRun(d *decoder) (done bool, err error)              // x_prog_pipe.go: stub false
-func (x *extState) reconstruct(d *decoder) error                           // x_bands.go: stub calls d.reconstructProgressiveImage
+func (x *extState) reconstructBands(d *decoder) error                      // x_bands.go: stub calls d.reconstructProgressiveImage
 func (x *extState) parallel(n int, cost time.Duration, item func(i int))   // x_bands.go: stub serial
 ```
+`reconstruct` is the H7 hook method in `x_ext.go`, not a stub: it runs `progRun` and, when that declines, `reconstructBands` (or the core pass when the `noBands` knob is set).
 
 **Phase 1: jpegdec (critical path EST 8–10 weeks: 1A, 1D and PD1 in 3.6–4.3 weeks, then PD2 3–4 weeks plus 1 week of soak, then 1E; 1B and 1C off the critical path)**
 
