@@ -101,10 +101,12 @@ var g5Types = []string{"extState", "XDecoder"}
 // pages of the segments (16 KiB on darwin/arm64, more than the budget of
 // about 12 KiB), so it can jump past the budget for a few bytes of code,
 // or hide a growth under it, depending on where the base's segments end.
-// At phase 0 the content grows by 6190 B on darwin/arm64 and 7566 B on
+// At phase 0 the content grows by 6104 B on darwin/arm64 and 7521 B on
 // amd64, with go1.27.1 and with a patched go1.27.1 in another directory
 // alike; the arm64 file grows by 1600 B with the first and by 18112 B
-// with the second, whose base ends 16 KiB lower.
+// with the second, whose base ends 16 KiB lower. Comments count too: a
+// line added to one moves the code below it, and the line tables change
+// size (-86 B on arm64 and -45 B on amd64 for the documentation of H3).
 const g5Budget = 0.005
 
 // g5Targets are the builds that G5 checks, with the sizes in the spec
