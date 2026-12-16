@@ -1,4 +1,4 @@
-.PHONY: test test-purego race vet vet-ports cover bench bench-compare fuzz levels
+.PHONY: test test-purego race vet vet-ports cover bench bench-compare fuzz levels rosetta
 
 GO ?= go
 
@@ -109,4 +109,30 @@ levels:
 	for l in $$lv; do \
 		echo "== JPEG_TURBO_LEVEL=$$l"; \
 		JPEG_TURBO_LEVEL=$$l $(GO) test -timeout $(TIMEOUT) $(TESTFLAGS) ./internal/jpeg; \
+	done
+
+# The tests of internal/... and jpeg/... built for amd64 and run under
+# Rosetta 2 on an Apple silicon Mac (G3, docs/extended-api.md §11), once
+# per x86 level that Rosetta runs: JPEG_TURBO_LEVEL=go and sse41; avx2,
+# which needs ROSETTA_ADVERTISE_AVX=1 (without it Rosetta reports no AVX
+# and the tests reject the level); and a GOAMD64=v3 build at the default
+# level (avx2 there), whose binary starts only with that variable.
+# AVX-512 and its extensions need a real machine (CI's levels job, when
+# its runner has them). On an amd64 machine the same commands run
+# natively. -short by default (about 20 s per level for internal/jpeg);
+# TESTFLAGS adds to it, e.g. make rosetta TESTFLAGS=-short=false for the
+# full sweeps (several times longer under the translation). -count=1
+# because the test cache does not know ROSETTA_ADVERTISE_AVX, which
+# Rosetta reads, not the tests: without it, the avx2 leg would reuse the
+# go leg's results of the packages that test every level the CPU reports
+# (internal/dct, internal/ycc), which saw no AVX. Rosetta's timings say
+# nothing about x86: this target is for correctness only.
+ROSETTAFLAGS ?= -short
+ROSETTAPKGS ?= ./internal/... ./jpeg/...
+rosetta:
+	@set -e; for v in "JPEG_TURBO_LEVEL=go" "JPEG_TURBO_LEVEL=sse41" \
+		"JPEG_TURBO_LEVEL=avx2 ROSETTA_ADVERTISE_AVX=1" \
+		"GOAMD64=v3 JPEG_TURBO_LEVEL= ROSETTA_ADVERTISE_AVX=1"; do \
+		echo "== GOARCH=amd64 $$v"; \
+		env GOARCH=amd64 $$v $(GO) test -count=1 -timeout $(TIMEOUT) $(ROSETTAFLAGS) $(TESTFLAGS) $(ROSETTAPKGS); \
 	done
