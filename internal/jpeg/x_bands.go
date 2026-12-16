@@ -47,10 +47,11 @@ import (
 // xReconBlockCost is the estimated time of dct.DequantIDCTStore for one
 // block in the final pass, the unit of the pass's estimate that
 // xBandsMinRecon and parallel's thresholds compare. It is a size, not a
-// threshold (the tests leave it): about what the core pass takes per
-// block on the M5 Pro with the NEON kernel. Slower kernels (purego, older
-// x86) make the estimate low, so that they fan out a little later than
-// they could.
+// threshold (the tests leave it): on the M5 Pro with the NEON kernel the
+// core pass takes 14-15 ns per block at 4:4:4, 16-18 ns at 4:2:0 and
+// 17-19 ns in gray (BenchmarkXBandsPass, 960x1280 to 12 MP). Slower
+// kernels (purego, older x86) make the estimate low, so that they fan out
+// a little later than they could.
 const xReconBlockCost = 16 * time.Nanosecond
 
 // reconstructBands runs the final pass of a progressive frame (called by
