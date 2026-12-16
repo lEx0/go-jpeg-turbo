@@ -24,6 +24,7 @@ package jpeg
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -121,4 +122,29 @@ func xScaled(c [xNumCounters]uint64, n uint64) [xNumCounters]uint64 {
 		c[k] *= n
 	}
 	return c
+}
+
+// TestXCountsForTest checks that XCounts has one field per counter, named
+// as xCounterNames names it, in the counters' order, and that
+// CountsForTest's function reads each into its field.
+func TestXCountsForTest(t *testing.T) {
+	typ := reflect.TypeFor[XCounts]()
+	if typ.NumField() != int(xNumCounters) {
+		t.Fatalf("XCounts has %d fields, want one per counter, %d", typ.NumField(), xNumCounters)
+	}
+	x := NewXDecoder()
+	read := x.CountsForTest()
+	for k := range xNumCounters {
+		x.ext.counts[k].Add(uint64(k) + 1)
+	}
+	got := reflect.ValueOf(read())
+	for k, name := range xCounterNames {
+		f := typ.Field(k)
+		if !strings.EqualFold(f.Name, name) {
+			t.Errorf("field %d is %s, want %s", k, f.Name, name)
+		}
+		if v := got.Field(k).Uint(); v != uint64(k)+1 {
+			t.Errorf("%s = %d, want %d", f.Name, v, k+1)
+		}
+	}
 }

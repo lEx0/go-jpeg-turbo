@@ -74,3 +74,34 @@ func (c *xCounts) add(k xCounter) {
 		c[k].Add(1)
 	}
 }
+
+// XCounts is a copy of the G7 counts of an XDecoder, one field per
+// xCounter in their order, for the tests of package jpegdec, which cannot
+// reach xCounts (TestXCountsForTest checks the fields against the
+// counters).
+type XCounts struct {
+	SeqCore, ProgCore, ProgKern, ReconCore, ReconBands uint64
+	ConvCore, ConvBands, Helpers                       uint64
+}
+
+// CountsForTest attaches a new set of G7 counts to x, which x's decodes
+// add to from then on, and returns a function that reads them. It is for
+// the tests of package jpegdec, as XZeroThresholdsForTest is, and must not
+// be called while x decodes; the function it returns may be. Package jpeg
+// does not reach it, so the drop-in binaries do not link it (G5).
+func (x *XDecoder) CountsForTest() func() XCounts {
+	c := new(xCounts)
+	x.ext.counts = c
+	return func() XCounts {
+		return XCounts{
+			SeqCore:    c[xCntSeqCore].Load(),
+			ProgCore:   c[xCntProgCore].Load(),
+			ProgKern:   c[xCntProgKern].Load(),
+			ReconCore:  c[xCntReconCore].Load(),
+			ReconBands: c[xCntReconBands].Load(),
+			ConvCore:   c[xCntConvCore].Load(),
+			ConvBands:  c[xCntConvBands].Load(),
+			Helpers:    c[xCntHelpers].Load(),
+		}
+	}
+}

@@ -28,6 +28,7 @@ import (
 	"image"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -58,21 +59,29 @@ var threadFiles = []string{
 // GOMAXPROCS from 1 to the number of CPUs. Every image must be
 // reflect.DeepEqual to jpeg.Decode's (C-D1), every packed one draw.Draw's
 // (C-D3), every error jpeg.Decode's, and no helper or goroutine may
-// outlive its subtest. TestConcurrent runs the package functions from
-// several goroutines at once.
-//
-// The matrix stays meaningful as the parallel stages land (track 1D):
-// until then UseThreads changes nothing, and the matrix checks that.
+// outlive its subtest. The G7 counts (checkThreadCounts) show which
+// stages ran: the progressive final pass in bands (D2) and the packed
+// conversion in bands, on helpers as the budget allows. TestConcurrent
+// runs the package functions from several goroutines at once.
 func TestThreads(t *testing.T) {
 	type input struct {
 		name string
 		data []byte
 		want result
+		feat jpegdec.Features
 	}
 	var ins []input
 	for _, f := range threadFiles {
 		data := readFile(t, f)
-		ins = append(ins, input{filepath.Base(f), data, oracle(data)})
+		d, err := jpegdec.NewDecoderBytes(data, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		feat, err := d.GetFeatures()
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		ins = append(ins, input{filepath.Base(f), data, oracle(data), feat})
 	}
 	procs := []int{1, 2, 4, runtime.NumCPU()}
 	budgets := []int{-1, 1, 2, 4, 8} // -1: exhausted
@@ -102,15 +111,101 @@ func TestThreads(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
+						read := jpegdec.CountsForTest(d)
 						var s decoderState
 						for _, in := range ins {
 							d.ResetBytes(in.data)
+							before := read()
 							checkCalls(t, d, in.name, in.want, &s)
+							ok := in.want.err == nil && in.want.panic == nil
+							checkThreadCounts(t, in.name, subCounts(read(), before), in.feat, ok, threads, zero)
+						}
+						// Over the subtest: helpers as the budget allows,
+						// and at the default thresholds the conversion of
+						// the 960x1280 frames in bands (TestXPackBandsGates
+						// in internal/jpeg checks the thresholds).
+						c := read()
+						if !threads || budget < 0 {
+							if c.Helpers != 0 {
+								t.Errorf("%d helpers, want none", c.Helpers)
+							}
+						} else if c.Helpers == 0 {
+							t.Errorf("no helpers, want some (counts %+v)", c)
+						}
+						if threads && c.ConvBands == 0 {
+							t.Errorf("no conversion in bands (counts %+v)", c)
 						}
 					})
 				}
 			}
 		}
+	}
+}
+
+// checkCalls' calls of each kind: native ones, whose images are Decode's,
+// and packed ones (DecodeInto, DecodeIntoRGBA).
+const (
+	nativeCalls = 5
+	packedCalls = 4
+)
+
+// checkThreadCounts checks c, the G7 counts of checkCalls' calls on one
+// input with the features f, which decode without an error if ok. The
+// serial kernels of the progressive scans always run (PD1), never the core
+// loop; each successful call runs one final pass of a progressive frame
+// and each packed one a conversion. Without UseThreads none of them runs
+// in bands, nor starts a helper. With UseThreads and the thresholds at
+// zero, the final pass of every frame but a flex one (which D2 leaves to
+// the core) runs in bands, as does every conversion of two rows or more.
+func checkThreadCounts(t *testing.T, name string, c core.XCounts, f jpegdec.Features, ok, threads, zero bool) {
+	t.Helper()
+	var errs []string
+	check := func(what string, got, want uint64) {
+		if got != want {
+			errs = append(errs, fmt.Sprintf("%s %d, want %d", what, got, want))
+		}
+	}
+	check("progCore", c.ProgCore, 0)
+	if !threads {
+		check("reconBands", c.ReconBands, 0)
+		check("convBands", c.ConvBands, 0)
+		check("helpers", c.Helpers, 0)
+	}
+	if !f.Progressive {
+		check("progKern", c.ProgKern, 0)
+		check("reconCore+reconBands", c.ReconCore+c.ReconBands, 0)
+	}
+	if ok {
+		if f.Progressive {
+			if c.ProgKern < nativeCalls+packedCalls {
+				errs = append(errs, fmt.Sprintf("progKern %d, want a scan per call at least", c.ProgKern))
+			}
+			check("reconCore+reconBands", c.ReconCore+c.ReconBands, nativeCalls+packedCalls)
+			if threads && zero && !f.Flex {
+				check("reconBands", c.ReconBands, nativeCalls+packedCalls)
+			}
+		}
+		check("convCore+convBands", c.ConvCore+c.ConvBands, packedCalls)
+		if threads && zero && f.Height >= 2 {
+			check("convBands", c.ConvBands, packedCalls)
+		}
+	}
+	if len(errs) > 0 {
+		t.Errorf("%s: G7 counts %+v: %s", name, c, strings.Join(errs, "; "))
+	}
+}
+
+// subCounts returns the counts a minus b.
+func subCounts(a, b core.XCounts) core.XCounts {
+	return core.XCounts{
+		SeqCore:    a.SeqCore - b.SeqCore,
+		ProgCore:   a.ProgCore - b.ProgCore,
+		ProgKern:   a.ProgKern - b.ProgKern,
+		ReconCore:  a.ReconCore - b.ReconCore,
+		ReconBands: a.ReconBands - b.ReconBands,
+		ConvCore:   a.ConvCore - b.ConvCore,
+		ConvBands:  a.ConvBands - b.ConvBands,
+		Helpers:    a.Helpers - b.Helpers,
 	}
 }
 
