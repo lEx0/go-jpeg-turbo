@@ -2,8 +2,9 @@
 
 GO ?= go
 
-# Extra flags for go test in the test, test-purego, race and levels targets,
-# e.g. make levels TESTFLAGS=-short.
+# Extra flags for go test in the test, test-purego, race, levels and rosetta
+# targets (rosetta adds them to its -short), e.g. make levels
+# TESTFLAGS=-short.
 TESTFLAGS ?=
 
 # The exhaustive kernel tests make the packages slower than go test's
@@ -34,8 +35,10 @@ race:
 # which ./... skips because their directories start with "_"; the
 # ignore-tagged internal/cpuinfo/levels.go, which make levels runs (a
 # file, so in a go vet of its own); and the benchmarks module, which ./...
-# does not reach either. All of them use the package's API, and the
-# benchmarks and levels.go reach into internal/.
+# does not reach either. The examples use the package's API;
+# _tools/progoracle, the benchmarks and levels.go also reach into
+# internal/, and _tools/gencorpus and _tools/gates import no package of
+# this module.
 EXAMPLES ?= ./_examples/decode ./_examples/encode ./_examples/batch
 TOOLS ?= ./_tools/gencorpus ./_tools/progoracle ./_tools/gates
 vet:

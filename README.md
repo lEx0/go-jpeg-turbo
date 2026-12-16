@@ -889,6 +889,8 @@ make test           # go test ./...: every test, in full
 make test-purego    # the same on the portable code (-tags purego)
 make race           # the race detector (the internal/jpeg tests then run their -short sweeps)
 make levels         # go test ./internal/jpeg once per SIMD level this machine supports
+make rosetta        # Apple silicon: the amd64 tests under Rosetta 2 at go, sse41 and avx2
+make gates          # the drop-in gates of docs/extended-api.md §11 (not G2, G3) against GATESBASE
 make fuzz           # each fuzz target for FUZZTIME (default 60s)
 make vet            # go vet: default, purego, both assembly sets, the examples, the benchmarks
 make vet-ports      # go vet for linux/386, arm, riscv64, ppc64le, s390x, loong64, wasm, freebsd
@@ -901,14 +903,16 @@ The decoder and the encoder are in `internal/jpeg`, with their tests;
 and registers the format with `image`.
 
 `-short` keeps every kernel at every level but runs fewer inputs through the
-comparisons. With it the tests cover 98.2% of the module's statements on the
-M5 Pro (`go test -short -coverpkg=./...`; Go's coverage does not see inside
-the assembly). CI runs the same command on Linux amd64, where a different
-set of files is built (3092 statements against 7012 here), so its total
-differs: 96.4% in its first run on main. It fails when that total drops
-below 90%, and the report for main is at
-[lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/). The
-tests check:
+comparisons. With it the tests cover 98.0% of the module's 8268 statements
+on the M5 Pro (`go test -short -coverpkg=./...`, counted by go-test-coverage
+as in CI; Go's coverage does not see inside the assembly). CI runs the same
+command on Linux amd64, which builds the amd64 files of `internal/cpuinfo`,
+`internal/dct` and `internal/ycc` in place of the arm64 ones (8334
+statements, 97.8% under Rosetta 2 here), and the runner's CPU decides which
+Go code the dispatch runs, so its total can differ: 96.4% in its first run
+on main. It fails when that total drops below 90%, and the report for main
+is at [lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/).
+The tests check:
 
 - **The decoder against `image/jpeg`:** every file must give a `DeepEqual`
   image or the same error through several reader kinds (`bytes.Reader`,
@@ -959,9 +963,9 @@ pixels), `FuzzLevelKernels` (whose inputs are shaped to reach the paths
 inside the assembly, which the fuzzer's coverage does not see) and
 `FuzzDecProgGen`, which turns the fuzzer's bytes into progressive streams.
 `make fuzz FUZZ=FuzzCompatDecode FUZZTIME=10m` runs one of them longer, and
-`JPEG_TURBO_LEVEL` selects the kernels. `FuzzEncStrict`, `FuzzEncLayout`,
-`FuzzDecode` (`image/jpeg`'s own) and `FuzzKernels` in `internal/ycc` run
-with `go test -fuzz`.
+`JPEG_TURBO_LEVEL` selects the kernels. `FuzzEncStrict`, `FuzzEncLayout` and
+`FuzzDecode` (`image/jpeg`'s own) in `internal/jpeg`, `FuzzKernels` in
+`internal/ycc` and `FuzzGen` in `internal/ljref` run with `go test -fuzz`.
 
 **The corpus.** The 1196 files of `testdata/corpus` are made by
 libjpeg-turbo's `cjpeg` and `jpegtran` from crops of the pictures in
