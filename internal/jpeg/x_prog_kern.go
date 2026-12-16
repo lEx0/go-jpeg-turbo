@@ -356,6 +356,25 @@ func xSelectZero(zeros uint64, r uint) uint64 {
 // finds where refineNonZeroes stops with xSelectZero. It reads the same
 // bits, makes the same changes to b, the mask and d.eobRun, and gives up
 // in the same cases, restoring b from d.decUndo.
+//
+// D3c (docs/extended-api.md §8.2) was measured and left out: it falls well
+// short of the 3% that §8.3 asks of it on top of D3a and D3b, and it makes
+// small files slower. D3c leaves b alone until it has read all of the
+// block's bits, takes the correction bits of a symbol with one shift
+// (there are stop-zig-r of them), and at the end applies them to the
+// coefficients that were non-zero on entry and writes the new ones; it
+// needs no undo. Its reads and loads were at decBlockACRefine's points,
+// and it passed the C-D2 tests (with -short). In one binary, seven
+// variants of it (the bit count from a popcount or a running sum, the
+// apply loop in either direction, an early return or a direct apply for
+// blocks inside an EOB run) were from 1.9% faster to 2.7% slower than this
+// function (geomean) on the 13 larger inputs of BenchmarkXProgDecode. On
+// all 16 (M5 Pro, 10 rotated rounds, with a background load), D3c with the
+// direct apply, built on its own, was +0.61% against this function, whose
+// builds that differ only in code placement spread by 5.04%; in one binary
+// the kernels took 10.49% less time than decScanProg with it and 10.80%
+// less without it. Two of the three 150x103 inputs were 14% and 16% slower
+// with it (p <= 0.007), one of them 6.2% slower than Decode.
 func xBlockACRefine(d *decoder, br *decBitReader, b *block, acH *huffman, zigStart, zigEnd uint, delta int32, nz *uint64) bool {
 	buf := d.bytes.buf[:d.bytes.j]
 	acc, nbits, pos := br.acc, br.nbits, br.pos
