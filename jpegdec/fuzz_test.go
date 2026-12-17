@@ -30,21 +30,27 @@ import (
 	"strings"
 	"testing"
 
+	core "github.com/lEx0/go-jpeg-turbo/internal/jpeg"
 	"github.com/lEx0/go-jpeg-turbo/jpeg"
 	"github.com/lEx0/go-jpeg-turbo/jpegdec"
 )
 
-// FuzzDecoder checks the public API on any input against jpeg.Decode,
-// serially (without UseThreads): GetFeatures fails exactly as jpeg.Decode
-// does before the first scan, or reports DecodeConfig's size; Decode,
-// Reset and Decode, and DecodeIntoNative into a dirty destination of the
-// image's type give jpeg.Decode's result; DecodeInto and DecodeIntoRGBA
-// into dirty memory give draw.Draw's pixels; every failed call leaves its
-// destination's fields as they were; MaxPixels one below width*height
-// gives a *LimitError; and the input is never written. extra sets the
-// capacity of the destinations, from one byte short of the image to well
-// over it.
+// FuzzDecoder checks the public API on any input against jpeg.Decode:
+// GetFeatures fails exactly as jpeg.Decode does before the first scan, or
+// reports DecodeConfig's size; Decode, Reset and Decode, and
+// DecodeIntoNative into a dirty destination of the image's type give
+// jpeg.Decode's result; DecodeInto and DecodeIntoRGBA into dirty memory
+// give draw.Draw's pixels; every failed call leaves its destination's
+// fields as they were; MaxPixels one below width*height gives a
+// *LimitError; and the input is never written. extra sets the capacity of
+// the destinations, from one byte short of the image to well over it.
+// A Decoder without UseThreads makes every call, and one with UseThreads
+// makes Decode, DecodeInto and DecodeIntoRGBA again, with the thresholds
+// of the parallel stages at zero for the whole target (they gate only
+// UseThreads), so that every stage that can run in parallel does, even
+// on the fuzzer's tiny frames.
 func FuzzDecoder(f *testing.F) {
+	f.Cleanup(core.XZeroThresholdsForTest())
 	for i, file := range corpusFiles(f) {
 		if i%8 == 3 || !strings.Contains(file, "corpus") {
 			if b := readFile(f, file); len(b) < 64<<10 {
@@ -161,6 +167,27 @@ func FuzzDecoder(f *testing.F) {
 				if !errors.As(err, &le) || *le != (jpegdec.LimitError{Limit: "MaxPixels", Value: pixels, Max: pixels - 1}) {
 					t.Fatalf("MaxPixels %d: %v", pixels-1, err)
 				}
+			}
+		}
+
+		// The decodes with UseThreads.
+		td, err := jpegdec.NewDecoderBytes(b, &jpegdec.Options{UseThreads: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg := diff(call(td.Decode), want); msg != "" {
+			t.Fatalf("UseThreads: Decode: %s", msg)
+		}
+		for _, rgba := range []bool{false, true} {
+			td.ResetBytes(b)
+			var got result
+			if rgba {
+				got = call(func() (*image.RGBA, error) { return td.DecodeIntoRGBA(dirtyRGBA(c)) })
+			} else {
+				got = call(func() (*image.NRGBA, error) { return td.DecodeInto(dirtyNRGBA(c)) })
+			}
+			if msg := diffPacked(got, want, rgba); msg != "" {
+				t.Fatalf("UseThreads: rgba %v: dirty(%d): %s", rgba, c, msg)
 			}
 		}
 
