@@ -1052,9 +1052,10 @@ and the extended API's: `FuzzXProgGen` (the forked progressive scan loop
 against the core's), `FuzzXBands` (the final pass in bands), `FuzzEncoder`
 (the extended encoder against `jpeg.Encode` and the reference encoder),
 `FuzzStoreReplay` (the coefficient store of the progressive encoder,
-replayed against the sequential encode), `jpegdec`'s `FuzzDecoder`
-(against `jpeg.Decode`) and `jpegenc`'s `FuzzEncoder` (against
-`jpeg.Encode`).
+replayed against the sequential encode), `FuzzHuffGen` (the progressive
+encoder's Huffman tables against `internal/ljref`'s port of
+libjpeg-turbo's generator), `jpegdec`'s `FuzzDecoder` (against
+`jpeg.Decode`) and `jpegenc`'s `FuzzEncoder` (against `jpeg.Encode`).
 `make fuzz FUZZ=FuzzCompatDecode FUZZTIME=10m` runs one of them longer
 (`FUZZ=jpegdec:FuzzDecoder` names one outside `internal/jpeg`), and
 `JPEG_TURBO_LEVEL` selects the kernels. `FuzzEncStrict`, `FuzzEncLayout`

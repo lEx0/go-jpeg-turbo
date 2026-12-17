@@ -100,11 +100,12 @@ bench-compare:
 # of the extended API: FuzzXBands (the final pass in bands against the
 # core pass), FuzzEncoder (the extended encoder against jpeg.Encode and a
 # reference encoder), FuzzStoreReplay (the coefficient store of the
-# progressive encoder against the sequential encode), and the public
-# API's, jpegdec:FuzzDecoder (against jpeg.Decode) and jpegenc:FuzzEncoder
-# (against jpeg.Encode).
+# progressive encoder against the sequential encode), FuzzHuffGen (the
+# progressive encoder's Huffman table generator against internal/ljref's
+# port of libjpeg-turbo's), and the public API's, jpegdec:FuzzDecoder
+# (against jpeg.Decode) and jpegenc:FuzzEncoder (against jpeg.Encode).
 FUZZ ?= FuzzCompatDecode FuzzDecCompatFast FuzzCompatEncode FuzzLevelKernels FuzzDecProgGen \
-	FuzzXProgGen FuzzXBands FuzzEncoder FuzzStoreReplay \
+	FuzzXProgGen FuzzXBands FuzzEncoder FuzzStoreReplay FuzzHuffGen \
 	jpegdec:FuzzDecoder jpegenc:FuzzEncoder
 FUZZTIME ?= 60s
 FUZZFLAGS ?=
