@@ -54,9 +54,10 @@
 //
 // The package is go-webp's internal/bufpool of v2.1.0 (commit d5ea480,
 // which includes 0a1e4fa: the garbage collection hook is a finalizer, see
-// armGC). jpegdec and jpegenc share this budget; go-webp keeps its own copy
-// of the package, so a program that uses both libraries may retain up to
-// twice the budget.
+// armGC). Its users in this module share this budget (jpegdec's pooled
+// Decoders so far: jpegenc pools nothing through it yet); go-webp keeps
+// its own copy of the package, so a program that uses both libraries may
+// retain up to twice the budget.
 package bufpool
 
 import (

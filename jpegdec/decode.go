@@ -34,9 +34,9 @@ import (
 // The package functions decode with Decoders from pool, so that their
 // memory (the copy of the input, coefficients and planes; see Decoder) is
 // reused from call to call. internal/bufpool charges each pooled Decoder
-// with the bytes it holds against the budget that it shares with jpegenc
-// (256 MiB by default, an eighth of the Go memory limit when that is
-// lower), drops the Decoders that do not fit, and those that stay unused
+// with the bytes it holds against the process-wide budget of
+// internal/bufpool (256 MiB by default, an eighth of the Go memory limit
+// when that is lower), drops the Decoders that do not fit, and those that stay unused
 // for 15 s at the next garbage collection.
 var pool bufpool.List[*Decoder]
 
