@@ -1021,8 +1021,8 @@ The tests check:
   from 1 to all) whose test-only counters show which stages ran; a context
   cancelled at each of its checks; the limits. `jpegenc` with zero options
   against `jpeg.Encode`'s bytes, and with each subsampling against the
-  reference encoder of `internal/encref`. The forked kernels against the
-  code they fork, scan by scan.
+  reference encoder of `internal/encref`. The forked progressive scan loop
+  against the code it forks, scan by scan.
 - **The kernels** of `internal/dct` and `internal/ycc` at every level (see
   [Assembly](#assembly-and-the-purego-tag)), the benchmark workloads
   (`TestSameAsStd` in `benchmarks/turbo`), and `image/jpeg`'s own tests,
@@ -1035,11 +1035,11 @@ decoder forced on), `FuzzCompatEncode` (image kind, size, quality and
 pixels), `FuzzLevelKernels` (whose inputs are shaped to reach the paths
 inside the assembly, which the fuzzer's coverage does not see) and
 `FuzzDecProgGen`, which turns the fuzzer's bytes into progressive streams,
-and the extended API's: `FuzzXProgKernel` and `FuzzXProgGen` (the forked
-progressive kernels against the core), `FuzzXBands` (the final pass in
-bands), `FuzzEncoder` (the extended encoder against `jpeg.Encode` and the
-reference encoder), `jpegdec`'s `FuzzDecoder` (against `jpeg.Decode`) and
-`jpegenc`'s `FuzzEncoder` (against `jpeg.Encode`).
+and the extended API's: `FuzzXProgGen` (the forked progressive scan loop
+against the core's), `FuzzXBands` (the final pass in bands), `FuzzEncoder`
+(the extended encoder against `jpeg.Encode` and the reference encoder),
+`jpegdec`'s `FuzzDecoder` (against `jpeg.Decode`) and `jpegenc`'s
+`FuzzEncoder` (against `jpeg.Encode`).
 `make fuzz FUZZ=FuzzCompatDecode FUZZTIME=10m` runs one of them longer
 (`FUZZ=jpegdec:FuzzDecoder` names one outside `internal/jpeg`), and
 `JPEG_TURBO_LEVEL` selects the kernels. `FuzzEncStrict`, `FuzzEncLayout`

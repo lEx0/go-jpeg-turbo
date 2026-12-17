@@ -32,10 +32,9 @@ import (
 	"testing"
 )
 
-// The G6 sentinel (docs/extended-api.md §8.3, §11). The serial kernels of
-// the extended decoder (x_prog_kern.go, track PD1) are forks of core
-// functions: xScanProg copies decScanProg, xBlockACRefine copies
-// decBlockACRefine, and xScanProg inlines decBlockDCRefine. A fix to an
+// The G6 sentinel (docs/extended-api.md §8.3, §11). The serial kernel of
+// the extended decoder (x_prog_kern.go, track PD1) forks core functions:
+// xScanProg copies decScanProg and inlines decBlockDCRefine. A fix to an
 // original that does not reach its fork would make jpegdec differ from
 // jpeg.Decode only on the inputs the fix is about, which the oracles may
 // not have, so a change to an original fails this test until someone has
@@ -44,7 +43,6 @@ var xForkOriginals = []struct {
 	file, name, sum string
 }{
 	{"decode_scan.go", "decScanProg", "3e06387c43d9ede47e22a99fa17709d8c8f57584f2d3080fcae22ed47cf5c530"},
-	{"decode_progressive.go", "decBlockACRefine", "1c8973f7d11640f8d72d770732039de00a5d0c35707350abdde4329688c0bc77"},
 	{"decode_progressive.go", "decBlockDCRefine", "e56f2fe716313578b04f55892372826455ea66dc0d60e53acd70a4b6410ddb06"},
 }
 
@@ -85,7 +83,7 @@ func TestXForkSentinel(t *testing.T) {
 	for _, o := range xForkOriginals {
 		if got := xFuncSum(t, o.file, o.name); got != o.sum {
 			t.Errorf("%s (%s) has changed: sha256 %s, recorded %s.\n"+
-				"The serial kernels of x_prog_kern.go fork it (see xForkOriginals): port the change to them, "+
+				"The serial kernel of x_prog_kern.go forks it (see xForkOriginals): port the change to it, "+
 				"or check that it does not apply, then record the new sum in x_prog_fork_test.go.",
 				o.name, o.file, got, o.sum)
 		}

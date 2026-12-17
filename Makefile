@@ -96,14 +96,13 @@ bench-compare:
 # turns the fuzzer's bytes into a progressive stream (scan script, tables,
 # entropy-coded data; decode_proggen_test.go), which gets further into the
 # progressive decoder than mutations of a file do; FuzzXProgGen does the
-# same for the serial kernels of the extended decoder. The other targets
-# of the extended API: FuzzXProgKernel (the kernels against the core
-# loop), FuzzXBands (the final pass in bands against the core pass),
-# FuzzEncoder (the extended encoder against jpeg.Encode and a reference
-# encoder), and the public API's, jpegdec:FuzzDecoder (against
+# same for the serial kernel of the extended decoder. The other targets
+# of the extended API: FuzzXBands (the final pass in bands against the
+# core pass), FuzzEncoder (the extended encoder against jpeg.Encode and a
+# reference encoder), and the public API's, jpegdec:FuzzDecoder (against
 # jpeg.Decode) and jpegenc:FuzzEncoder (against jpeg.Encode).
 FUZZ ?= FuzzCompatDecode FuzzDecCompatFast FuzzCompatEncode FuzzLevelKernels FuzzDecProgGen \
-	FuzzXProgKernel FuzzXProgGen FuzzXBands FuzzEncoder \
+	FuzzXProgGen FuzzXBands FuzzEncoder \
 	jpegdec:FuzzDecoder jpegenc:FuzzEncoder
 FUZZTIME ?= 60s
 FUZZFLAGS ?=

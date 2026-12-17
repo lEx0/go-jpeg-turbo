@@ -21,288 +21,21 @@
 
 package jpeg
 
-// The C-D2 tests of the serial kernels (x_prog_kern.go; docs/extended-api.md
-// §7.1, §13): each fork against its original. xBlockACRefine against
-// decBlockACRefine block by block (same result, bits consumed, block,
-// mask and EOB run, and the block restored when it gives up), xSelectZero
-// against the loop it unrolls, and xScanProg against decScanProg after
-// every scan of the progressive files, truncations and mutations of them,
-// and generated streams: coefficients, masks, the reader's state, the EOB
-// run and the error.
+// The C-D2 tests of the serial kernel (x_prog_kern.go; docs/extended-api.md
+// §7.1, §13): xScanProg against decScanProg after every scan of the
+// progressive files, truncations and mutations of them, and generated
+// streams: coefficients, masks, the reader's state, the EOB run and the
+// error.
 
 import (
 	"bytes"
 	"fmt"
 	"io"
-	mathbits "math/bits"
 	"math/rand"
 	"path/filepath"
 	"slices"
 	"testing"
 )
-
-// xSelectZeroRef is the loop that xSelectZero replaces (decBlockACRefine).
-func xSelectZeroRef(zeros uint64, r uint) uint64 {
-	for ; r > 0 && zeros != 0; r-- {
-		zeros &= zeros - 1
-	}
-	return zeros
-}
-
-// TestSelectZero compares xSelectZero with its loop on every mask with at
-// most three bits set or at most three bits clear, for every r up to 64
-// (the decoder's r is at most 15), and on random pairs: 10^8 of them, 10^6
-// with -short. Where r is at least the number of zeros, both give 0.
-func TestSelectZero(t *testing.T) {
-	check := func(z uint64, r uint) {
-		got, want := xSelectZero(z, r), xSelectZeroRef(z, r)
-		if got != want {
-			t.Fatalf("xSelectZero(%#x, %d) = %#x, want %#x", z, r, got, want)
-		}
-		if r >= uint(mathbits.OnesCount64(z)) && got != 0 {
-			t.Fatalf("xSelectZero(%#x, %d) = %#x, want 0: r is at least the %d zeros", z, r, got, mathbits.OnesCount64(z))
-		}
-	}
-	masks := 0
-	for i := -1; i < 64; i++ {
-		for j := i; j < 64; j++ {
-			for k := j; k < 64; k++ {
-				// Positions -1 add no bit, and repeated positions add none
-				// either: each mask comes up once with i <= j <= k and
-				// distinct set positions, and the others repeat it.
-				if (j == i && i >= 0) || (k == j && j > i) {
-					continue
-				}
-				var z uint64
-				for _, p := range []int{i, j, k} {
-					if p >= 0 {
-						z |= 1 << p
-					}
-				}
-				masks++
-				for r := uint(0); r <= 64; r++ {
-					check(z, r)
-					check(^z, r)
-				}
-			}
-		}
-	}
-	// 1 + 64 + 2016 + 41664 masks of at most three bits.
-	if masks != 43745 {
-		t.Fatalf("%d masks with at most three bits set, want 43745", masks)
-	}
-
-	n := 100_000_000
-	if testing.Short() {
-		n = 1_000_000
-	}
-	rng := rand.New(rand.NewSource(1))
-	for i := 0; i < n; i++ {
-		// Masks of every density: the AND of up to 5 random words, or the
-		// complement of one.
-		z := rng.Uint64()
-		for k := i % 6; k > 1; k-- {
-			z &= rng.Uint64()
-		}
-		if i%7 == 6 {
-			z = ^z
-		}
-		r := uint(i>>3) & 15
-		if i%11 == 10 {
-			r = uint(rng.Intn(65))
-		}
-		check(z, r)
-	}
-}
-
-// xRefineStats counts the blocks that xRefineCase compared: those decoded
-// and given up, those that start with symbols, and those inside an EOB
-// run whose correction bits the reader held on entry or did not (then the
-// correction loop loads more).
-type xRefineStats struct {
-	blocks, accepted, declined int
-	symbols                    int
-	inRunHeld, inRunLoad       int
-}
-
-// xRefineCase runs xBlockACRefine and decBlockACRefine side by side on one
-// random AC refinement scan: a random table (mostly with sizes 0 and 1, as
-// refinement tables have), random entropy-coded bytes with stuffing and
-// markers, a random initial reader state and EOB run, and up to 64 blocks
-// of random previous coefficients (of every density, so that runs reach
-// past the last zero), each with its mask or without. After every block,
-// both must have given the same result, consumed the same bits, made the
-// same block, mask and EOB run, and a block that one gives up must be
-// back to what it was. A block given up goes through the exact path, as
-// in the scan loop, so that the next blocks start in step. Dense blocks
-// (up to all 63 coefficients non-zero), short streams and readers that
-// hold few bits make the correction loops load, and fail.
-func xRefineCase(tb testing.TB, rng *rand.Rand, st *xRefineStats) {
-	tb.Helper()
-	zigStart := uint(1 + rng.Intn(63))
-	zigEnd := zigStart + uint(rng.Intn(int(64-zigStart)))
-	if rng.Intn(3) == 0 {
-		zigStart, zigEnd = 1, 63
-	}
-	al := uint32(rng.Intn(15))
-	delta := int32(1) << al
-	counts, vals := decRandomTable(rng, acTable)
-	if rng.Intn(4) != 0 {
-		for i := range vals {
-			vals[i] &= 0xf1
-		}
-	}
-	acH := decTestTable(acTable, counts, vals)
-	if acH == nil {
-		return
-	}
-	acH.decBuildLUT(acTable)
-
-	stream := decTestStream(rng, 1+rng.Intn(300), rng.Intn(2) == 0)
-	dO, dX := new(decoder), new(decoder)
-	copy(dO.bytes.buf[:], stream)
-	dO.bytes.j = len(stream)
-	n0 := int32(rng.Intn(8))
-	dO.bits = bits{a: rng.Uint32(), n: n0}
-	if n0 > 0 {
-		dO.bits.m = 1 << (n0 - 1)
-	}
-	switch rng.Intn(6) {
-	case 0:
-		dO.eobRun = uint16(rng.Intn(4))
-	case 1:
-		dO.eobRun = uint16(rng.Intn(1 << 15))
-	}
-	dX.bytes, dX.bits, dX.eobRun = dO.bytes, dO.bits, dO.eobRun
-	rO, rX := &decCountingReader{}, &decCountingReader{}
-	dO.r, dX.r = rO, rX
-	// Neither may depend on what the undo buffer held before.
-	for k := range dX.decUndo {
-		dO.decUndo[k] = int32(rng.Uint32())
-		dX.decUndo[k] = int32(rng.Uint32())
-	}
-
-	var brO, brX decBitReader
-	if !brO.load(dO) || !brX.load(dX) {
-		tb.Fatal("load failed on a canonical state")
-	}
-	density := []int{0, 1, 3, 5, 7, 8}[rng.Intn(6)] // Out of 8.
-	large := rng.Intn(5) == 0
-	for blk := 0; blk < 64; blk++ {
-		var orig block
-		for k := range orig {
-			if rng.Intn(8) < density {
-				v := int32(1 + rng.Intn(4))
-				if large {
-					v = 1 + rng.Int31n(1<<(14-al))
-				}
-				if rng.Intn(2) == 0 {
-					v = -v
-				}
-				orig[k] = v * delta * 2
-			}
-		}
-		bO, bX := orig, orig
-		nzO, nzX := decNonZero(&orig), decNonZero(&orig)
-		var pO, pX *uint64
-		if rng.Intn(2) == 0 {
-			pO, pX = &nzO, &nzX
-		}
-		if st != nil {
-			band := (^uint64(0) >> (63 - zigEnd)) &^ (1<<zigStart - 1)
-			switch {
-			case dO.eobRun == 0:
-				st.symbols++
-			case uint(mathbits.OnesCount64(nzO&band)) <= brO.nbits:
-				st.inRunHeld++
-			default:
-				st.inRunLoad++
-			}
-		}
-		okO := dO.decBlockACRefine(&brO, &bO, acH, zigStart, zigEnd, delta, pO)
-		okX := xBlockACRefine(dX, &brX, &bX, acH, zigStart, zigEnd, delta, pX)
-		where := func() string {
-			return fmt.Sprintf("block %d (ss %d se %d al %d, mask %v)\ntable %v %v\nstream % x",
-				blk, zigStart, zigEnd, al, pO != nil, counts, vals, stream)
-		}
-		switch {
-		case okX != okO:
-			tb.Fatalf("xBlockACRefine returned %v, decBlockACRefine %v: %s", okX, okO, where())
-		case brX != brO:
-			tb.Fatalf("reader %+v, want %+v: %s", brX, brO, where())
-		case bX != bO:
-			tb.Fatalf("block\n %v\nwant\n %v: %s", bX, bO, where())
-		case nzX != nzO:
-			tb.Fatalf("mask %#x, want %#x: %s", nzX, nzO, where())
-		case dX.eobRun != dO.eobRun:
-			tb.Fatalf("EOB run %d, want %d: %s", dX.eobRun, dO.eobRun, where())
-		case !okX && bX != orig:
-			tb.Fatalf("block given up but changed:\n %v\nwas\n %v: %s", bX, orig, where())
-		}
-		if st != nil {
-			st.blocks++
-			if okX {
-				st.accepted++
-			} else {
-				st.declined++
-			}
-		}
-		if okX {
-			// The EOB runs of the random tables are long; end some, as a
-			// new scan would, so that more blocks start with symbols.
-			if dO.eobRun != 0 && rng.Intn(3) == 0 {
-				dO.eobRun, dX.eobRun = 0, 0
-			}
-			continue
-		}
-		// The scan loop's hand-over to the exact path; the same code on
-		// the same state, so only the stream's end can stop it.
-		brO.store(dO)
-		brX.store(dX)
-		var dc int32
-		errO := dO.decBlockExact(&bO, nil, acH, &dc, int32(zigStart), int32(zigEnd), al+1, al)
-		errX := dX.decBlockExact(&bX, nil, acH, &dc, int32(zigStart), int32(zigEnd), al+1, al)
-		if !sameError(errX, errO) || bX != bO || dX.eobRun != dO.eobRun {
-			tb.Fatalf("exact path: error %v, want %v: %s", errX, errO, where())
-		}
-		if errO != nil || rO.calls != 0 || !brO.load(dO) || !brX.load(dX) {
-			return
-		}
-	}
-}
-
-// TestXBlockACRefine is C-D2 at block level for xBlockACRefine (D3a).
-func TestXBlockACRefine(t *testing.T) {
-	n := 60000
-	if testing.Short() {
-		n = 6000
-	}
-	rng := rand.New(rand.NewSource(5))
-	var st xRefineStats
-	for i := 0; i < n; i++ {
-		xRefineCase(t, rng, &st)
-	}
-	t.Logf("%d blocks compared: %d decoded, %d given up; %d start with symbols; in an EOB run, %d with their bits held, %d without",
-		st.blocks, st.accepted, st.declined, st.symbols, st.inRunHeld, st.inRunLoad)
-	if st.accepted < st.blocks/4 || st.declined < st.blocks/100 || st.symbols < st.blocks/4 ||
-		st.inRunHeld < st.blocks/20 || st.inRunLoad < st.blocks/200 {
-		t.Errorf("%d of %d blocks decoded, %d given up, %d start with symbols, %d and %d in an EOB run: the cases miss one of the paths",
-			st.accepted, st.blocks, st.declined, st.symbols, st.inRunHeld, st.inRunLoad)
-	}
-}
-
-// FuzzXProgKernel is xRefineCase (C-D2 at block level) on the fuzzer's
-// bytes, which drive the random choices one by one (pgByteSource).
-func FuzzXProgKernel(f *testing.F) {
-	for i := 0; i < 32; i++ {
-		b := make([]byte, 8+i%24)
-		rand.New(rand.NewSource(int64(i))).Read(b)
-		f.Add(b)
-	}
-	f.Fuzz(func(t *testing.T, seed []byte) {
-		xRefineCase(t, rand.New(&pgByteSource{b: seed}), nil)
-	})
-}
 
 // xStep is what a decode in lockstep reports: the decoder and the error
 // after a scan, or, at the end (done), the decode's result.
@@ -491,9 +224,8 @@ func xProgFiles(t *testing.T) []string {
 	return prog
 }
 
-// TestXScanProgEqual is C-D2 at scan level for xScanProg (D3b, and
-// xBlockACRefine within it): after every scan, the serial kernels leave
-// the decoder as decScanProg does (xCompareScans), on the progressive
+// TestXScanProgEqual is C-D2 at scan level for xScanProg (D3b): after
+// every scan, the serial kernel leaves the decoder as decScanProg does (xCompareScans), on the progressive
 // files of the corpus and the benchmarks, truncations and mutations of
 // them, generated streams, and the streams whose masks become invalid.
 func TestXScanProgEqual(t *testing.T) {
@@ -622,7 +354,7 @@ func TestXScanProgEqual(t *testing.T) {
 	})
 }
 
-// FuzzXProgGen compares the serial kernels with decScanProg after every
+// FuzzXProgGen compares the serial kernel with decScanProg after every
 // scan (xCompareScans) of a progressive stream generated from the
 // fuzzer's bytes (pgRandomJPEG, pgByteSource), and an XDecoder's result
 // with Decode's.
