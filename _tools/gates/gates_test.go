@@ -236,6 +236,31 @@ func TestExtSymbols(t *testing.T) {
 	}
 }
 
+// TestNewSymbols checks G5's comparison of the module's symbols: a
+// symbol new in the working tree fails unless g5NewSymbols allows it,
+// and one that only the base has does not matter.
+func TestNewSymbols(t *testing.T) {
+	base := []string{"jpeg.(*decoder).decode", "jpeg.Decode", "jpeg.init.0"}
+	cur := []string{"jpeg.(*decoder).decode", "jpeg.(*decoder).layout", "jpeg.Decode", "jpeg.init", "workers.init"}
+	added, allowed := newSymbols(base, cur)
+	if want := []string{"jpeg.init", "workers.init"}; !slices.Equal(added, want) {
+		t.Errorf("added = %q, want %q", added, want)
+	}
+	if want := []string{"jpeg.(*decoder).layout"}; !slices.Equal(allowed, want) {
+		t.Errorf("allowed = %q, want %q", allowed, want)
+	}
+	norm := newNormaliser(testModule)
+	for in, want := range map[string]string{
+		testModule + "/internal/jpeg.(*decoder).layout": "jpeg.(*decoder).layout",
+		testModule + "/jpeg.(*decoder).layout":          "jpeg.(*decoder).layout",
+		testModule + "/internal/workers.init":           "workers.init",
+	} {
+		if got := norm.str(in); got != want {
+			t.Errorf("norm.str(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // TestGenSymbols checks the pattern of the generated equality and hash
 // functions: by layout or by type, and nothing else of the types.
 func TestGenSymbols(t *testing.T) {

@@ -95,6 +95,17 @@ func init() {
 // comparable type: G5 checks the generated functions apart (genSymbols).
 var g5Types = []string{"extState", "XDecoder"}
 
+// g5NewSymbols are the symbols of the module that the drop-in program may
+// link and the base's does not, as the normaliser writes them: the code
+// that phase 0 added to the core and G1 lets differ. (*decoder).layout is
+// the geometry that makeImg and the header hooks share (§12, phase 0
+// step 3). Any other new symbol is code that the drop-in program did not
+// run before: an extended function under a name without the prefixes
+// that extSymbols knows, a dynamic initializer of a variable in an x_
+// file or in a package that only the extended code needs
+// (internal/workers), or a change to the core that G1 must show.
+var g5NewSymbols = []string{"jpeg.(*decoder).layout"}
+
 // g5Budget is how much the drop-in program may grow over the base's: a
 // fraction of the base's file size, applied to the growth of its content
 // (contentSize) in builds with -trimpath. The file size moves in whole
@@ -135,6 +146,7 @@ func gateG5(base, cur *tree, work string) result {
 	// extended function inlined into the core (a hook calling a small
 	// *extState method directly) has no symbol of its own otherwise.
 	noInline := "-gcflags=" + codecPath + "=-l"
+	baseNoInline := "-gcflags=" + base.mod.Module.Path + "/" + base.codec + "=-l"
 
 	pkg, control, err := writeControl(cur, work)
 	if err != nil {
@@ -254,6 +266,30 @@ func gateG5(base, cur *tree, work string) result {
 			failed("the drop-in program links %d symbol(s) of the extended code, such as %s", len(ext), ext[0])
 		}
 
+		// Every symbol of the module, against the base's program built
+		// the same way: the names of the extended code are a convention,
+		// and the other packages of the module have none.
+		bl, err := buildProgram(base, env, work, "noinline", baseNoInline)
+		if err != nil {
+			failed("%v", err)
+			continue
+		}
+		mb, berr := normSyms(work, bl.bin, modSym, norm)
+		mn, nerr := normSyms(work, sl.bin, modSym, norm)
+		if err := errors.Join(berr, nerr); err != nil {
+			failed("%v", err)
+			continue
+		}
+		newSyms, allowed := newSymbols(mb, mn)
+		fmt.Printf("symbols of the module: base %d, working tree %d, %d new (%d allowed: %s)\n",
+			len(mb), len(mn), len(newSyms)+len(allowed), len(allowed), strings.Join(allowed, ", "))
+		printList("", newSyms)
+		if len(newSyms) > 0 {
+			failed("the drop-in program links %d symbol(s) of the module that the base's does not, such as %s: "+
+				"code of the extended API that the drop-in path reaches, or a change to the core (allow it in g5NewSymbols once G1 shows it)",
+				len(newSyms), newSyms[0])
+		}
+
 		// The controls: the checks must see the extended code where it is.
 		if control == "" {
 			fmt.Printf("no NewXDecoder in ./%s: no control builds\n", cur.codec)
@@ -279,16 +315,26 @@ func gateG5(base, cur *tree, work string) result {
 			failed("control: %v", err)
 			continue
 		}
-		fmt.Printf("control (NewXDecoder reachable): type names found: %s; %d symbols of the extended code\n", strings.Join(cfound, ", "), len(cext))
+		mc, err := normSyms(work, scl.bin, modSym, norm)
+		if err != nil {
+			failed("control: %v", err)
+			continue
+		}
+		cnew, _ := newSymbols(mb, mc)
+		fmt.Printf("control (NewXDecoder reachable): type names found: %s; %d symbols of the extended code; %d new symbols of the module\n",
+			strings.Join(cfound, ", "), len(cext), len(cnew))
 		if len(cfound) == 0 {
 			failed("control: a program that links NewXDecoder holds none of the type names %s: the check is blind", strings.Join(types, ", "))
 		}
 		if len(cext) == 0 {
 			failed("control: a program that links NewXDecoder shows no symbol of the extended code: the check is blind")
 		}
+		if len(cnew) == 0 {
+			failed("control: a program that links NewXDecoder shows no symbol of the module that the base's lacks: the check is blind")
+		}
 		if r.ok {
-			r.summary = append(r.summary, fmt.Sprintf("%s: %d B, %+d B (%+.3f%%) over the base, content %+d B of a budget of %d B, %s; no extended code linked (controls: %d symbols, %d type names)",
-				tg.goarch, sn.size, delta, pct, cdelta, limit, spec, len(cext), len(cfound)))
+			r.summary = append(r.summary, fmt.Sprintf("%s: %d B, %+d B (%+.3f%%) over the base, content %+d B of a budget of %d B, %s; no extended code linked, no new symbol of the module but %d allowed (controls: %d symbols, %d new, %d type names)",
+				tg.goarch, sn.size, delta, pct, cdelta, limit, spec, len(g5NewSymbols), len(cext), len(cnew), len(cfound)))
 		}
 	}
 	return r
@@ -427,20 +473,42 @@ func nmSyms(work, bin string, ext, mod *regexp.Regexp) (extSyms, modSyms []strin
 }
 
 // genSyms returns the generated equality and hash functions of the
-// binary bin (genSymbols), sorted and without repeats, with the package
-// paths in their names normalised by norm: the codec is jpeg at the
-// base of phase 0 and internal/jpeg after it.
+// binary bin (genSymbols), as normSyms does.
 func genSyms(work, bin string, norm *normaliser) ([]string, error) {
+	return normSyms(work, bin, genSymbols, norm)
+}
+
+// normSyms returns the symbols of the binary bin that re matches, sorted
+// and without repeats, with the package paths in their names normalised
+// by norm: the codec is jpeg at the base of phase 0 and internal/jpeg
+// after it, where jpeg is the facade.
+func normSyms(work, bin string, re *regexp.Regexp, norm *normaliser) ([]string, error) {
 	out, err := goCmd(work, nil, "tool", "nm", bin)
 	if err != nil {
 		return nil, err
 	}
-	syms := grepSyms(string(out), genSymbols)
+	syms := grepSyms(string(out), re)
 	for i, s := range syms {
 		syms[i] = norm.str(s)
 	}
 	slices.Sort(syms)
 	return slices.Compact(syms), nil
+}
+
+// newSymbols returns the symbols of cur that base lacks, apart from those
+// of g5NewSymbols, which it returns as allowed. Both lists are sorted and
+// without repeats.
+func newSymbols(base, cur []string) (added, allowed []string) {
+	for _, s := range cur {
+		switch {
+		case slices.Contains(base, s):
+		case slices.Contains(g5NewSymbols, s):
+			allowed = append(allowed, s)
+		default:
+			added = append(added, s)
+		}
+	}
+	return added, allowed
 }
 
 // grepFile returns the strings of list that the file name holds.

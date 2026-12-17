@@ -42,9 +42,11 @@
 //	    in builds with -trimpath, so that the checkouts' paths do not
 //	    count: see g5Budget), and links no generated equality or hash
 //	    function that the base's does not (one of a type of the extended
-//	    code is linked if a hook's signature reaches the type). Control
-//	    builds that make NewXDecoder reachable must show the names and the
-//	    symbols, or the checks are blind.
+//	    code is linked if a hook's signature reaches the type), and no
+//	    symbol of the module that the base's program, built the same way,
+//	    lacks, but the few of g5NewSymbols (a function that phase 0 added
+//	    to the core). Control builds that make NewXDecoder reachable must
+//	    show the names and the symbols, or the checks are blind.
 //	g6  the fork sentinel hashes (TestXForkSentinel).
 //	g7  the fast-path counters (TestXCounts).
 //
