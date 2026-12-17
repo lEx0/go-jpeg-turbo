@@ -44,9 +44,12 @@
 // encQuant and with it dct.FDCTQuant, the pixel readers) is called, not
 // copied, so the blocks that reach the sink are the ones jpeg.Encode codes.
 // genstrip fails if a copied function still touches the output (e.out,
-// drain, write, flush, encCode, ...) after the rewrite, if a listed loop is
-// missing, or if a copied method is used other than by a call: the copies
-// would then differ from their methods in more than the ways above.
+// drain, write, flush, encCode, ...) after the rewrite, directly or through
+// a method of *encoder or a function of the package that it calls (in any
+// file of the codec, so that a helper outside the sources cannot write
+// around the sink), if a listed loop is missing, or if a copied method is
+// used other than by a call: the copies would then differ from their
+// methods in more than the ways above.
 //
 // Run from the repository root:
 //
@@ -258,7 +261,11 @@ func generate(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("formatting the output: %v\n%s", err, out.Bytes())
 	}
-	if err := check(src, copied); err != nil {
+	users, err := outputUsers(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := check(src, copied, users); err != nil {
 		return nil, err
 	}
 	return src, nil
@@ -509,9 +516,9 @@ func license(s *source) string {
 }
 
 // check parses the generated file and verifies that no copy touches the
-// output, and that every copy of a caller of encCode passes blocks to the
-// sink.
-func check(src []byte, copied map[string]bool) error {
+// output, directly or through a method or function in users (outputUsers),
+// and that every copy of a caller of encCode passes blocks to the sink.
+func check(src []byte, copied map[string]bool, users *outputUse) error {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, genFile, src, 0)
 	if err != nil {
@@ -524,9 +531,20 @@ func check(src []byte, copied map[string]bool) error {
 			continue
 		}
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			if se, ok := n.(*ast.SelectorExpr); ok {
-				if sel, ok := eSel(se); ok && slices.Contains(outputFields, sel) {
-					errs = append(errs, fmt.Errorf("%s: %s uses e.%s after the rewrite", fset.Position(se.Pos()), fd.Name.Name, sel))
+			switch n := n.(type) {
+			case *ast.SelectorExpr:
+				sel, ok := eSel(n)
+				switch {
+				case ok && slices.Contains(outputFields, sel):
+					errs = append(errs, fmt.Errorf("%s: %s uses e.%s after the rewrite", fset.Position(n.Pos()), fd.Name.Name, sel))
+				case ok && users.methods[sel] != "":
+					errs = append(errs, fmt.Errorf("%s: %s uses e.%s, which touches the output (%s)", fset.Position(n.Pos()), fd.Name.Name, sel, users.methods[sel]))
+				case !ok && isEncoderType(n.X) && users.methods[n.Sel.Name] != "":
+					errs = append(errs, fmt.Errorf("%s: %s uses (*encoder).%s, which touches the output (%s)", fset.Position(n.Pos()), fd.Name.Name, n.Sel.Name, users.methods[n.Sel.Name]))
+				}
+			case *ast.Ident:
+				if why := users.funcs[n.Name]; why != "" {
+					errs = append(errs, fmt.Errorf("%s: %s uses %s, which touches the output (%s)", fset.Position(n.Pos()), fd.Name.Name, n.Name, why))
 				}
 			}
 			return true
@@ -542,4 +560,140 @@ func check(src []byte, copied map[string]bool) error {
 		errs = append(errs, fmt.Errorf("%d functions generated, want %d", n, len(copied)))
 	}
 	return errors.Join(errs...)
+}
+
+// outputUse holds the methods of *encoder and the functions of the codec
+// package that touch the output, each with the way it does: an output
+// field it uses (outputFields), or a call of another such method or
+// function.
+type outputUse struct {
+	methods, funcs map[string]string
+}
+
+// outputUsers parses every Go file of the codec in dir, test files and the
+// generated file excepted, and returns what touches the output. A method
+// of *encoder (with any receiver name) or a function touches it if its
+// body uses an output field of a parameter or receiver of type *encoder,
+// or a method of *encoder or a function of the package that touches it,
+// as a call or as a value. Files of every build configuration count: a
+// helper that writes output on one platform writes it there.
+func outputUsers(dir string) (*outputUse, error) {
+	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	type fn struct {
+		direct  string          // the output field it uses, if any
+		methods map[string]bool // the selectors on its *encoder variables
+		funcs   map[string]bool // the identifiers it uses
+	}
+	methods, funcs := map[string]*fn{}, map[string]*fn{}
+	for _, name := range names {
+		base := filepath.Base(name)
+		if strings.HasSuffix(base, "_test.go") || base == genFile {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			u := &fn{methods: map[string]bool{}, funcs: map[string]bool{}}
+			enc := map[string]bool{} // the variables of type *encoder
+			addParams := func(fl *ast.FieldList) {
+				if fl == nil {
+					return
+				}
+				for _, p := range fl.List {
+					if st, ok := p.Type.(*ast.StarExpr); ok && isIdent(st.X, "encoder") {
+						for _, n := range p.Names {
+							enc[n.Name] = true
+						}
+					}
+				}
+			}
+			addParams(fd.Recv)
+			addParams(fd.Type.Params)
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.FuncLit:
+					addParams(n.Type.Params)
+				case *ast.SelectorExpr:
+					if id, ok := n.X.(*ast.Ident); ok && enc[id.Name] {
+						if slices.Contains(outputFields, n.Sel.Name) && u.direct == "" {
+							u.direct = "it uses " + id.Name + "." + n.Sel.Name
+						}
+						u.methods[n.Sel.Name] = true
+					} else if isEncoderType(n.X) {
+						u.methods[n.Sel.Name] = true
+					}
+				case *ast.Ident:
+					u.funcs[n.Name] = true
+				}
+				return true
+			})
+			switch {
+			case fd.Recv == nil:
+				funcs[fd.Name.Name] = u
+			case len(fd.Recv.List) == 1 && isEncoderType(fd.Recv.List[0].Type):
+				methods[fd.Name.Name] = u
+			}
+		}
+	}
+
+	// To a fixed point: a method or function touches the output if it
+	// uses a field of it or something that touches it.
+	use := &outputUse{methods: map[string]string{}, funcs: map[string]string{}}
+	for changed := true; changed; {
+		changed = false
+		for _, set := range []struct {
+			fns  map[string]*fn
+			use  map[string]string
+			kind string
+		}{{methods, use.methods, "(*encoder)."}, {funcs, use.funcs, ""}} {
+			for name, u := range set.fns {
+				if set.use[name] != "" {
+					continue
+				}
+				why := u.direct
+				for m := range u.methods {
+					if why == "" && use.methods[m] != "" && methods[m] != nil {
+						why = "it calls (*encoder)." + m
+					}
+				}
+				for f := range u.funcs {
+					if why == "" && use.funcs[f] != "" && f != name {
+						why = "it calls " + f
+					}
+				}
+				if why != "" {
+					set.use[name] = why
+					changed = true
+				}
+			}
+		}
+	}
+	if use.methods["encCode"] == "" {
+		return nil, errors.New("(*encoder).encCode does not touch the output: the output fields are out of date")
+	}
+	return use, nil
+}
+
+// isIdent reports whether x is the identifier name.
+func isIdent(x ast.Expr, name string) bool {
+	id, ok := x.(*ast.Ident)
+	return ok && id.Name == name
+}
+
+// isEncoderType reports whether x is *encoder or (*encoder).
+func isEncoderType(x ast.Expr) bool {
+	if p, ok := x.(*ast.ParenExpr); ok {
+		x = p.X
+	}
+	st, ok := x.(*ast.StarExpr)
+	return ok && isIdent(st.X, "encoder")
 }
