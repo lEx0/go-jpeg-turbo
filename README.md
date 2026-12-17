@@ -978,12 +978,12 @@ and registers the format with `image`. The extended decoder and encoder of
 hook into the same code.
 
 `-short` keeps every kernel at every level but runs fewer inputs through the
-comparisons. With it the tests cover 99.0% of the module's 10007 statements
+comparisons. With it the tests cover 98.9% of the module's 9927 statements
 on the M5 Pro (`go test -short -coverpkg=./...`, counted by go-test-coverage
 as in CI; Go's coverage does not see inside the assembly). CI runs the same
 command on Linux amd64, which builds the amd64 files of `internal/cpuinfo`,
-`internal/dct` and `internal/ycc` in place of the arm64 ones (10073
-statements, 98.8% under Rosetta 2 here), and the runner's CPU decides which
+`internal/dct` and `internal/ycc` in place of the arm64 ones (9993
+statements, 98.7% under Rosetta 2 here), and the runner's CPU decides which
 Go code the dispatch runs, so its total can differ: 96.4% in its first run
 on main. It fails when that total drops below 90%, and the report for main
 is at [lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/).
