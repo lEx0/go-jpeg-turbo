@@ -249,9 +249,17 @@ func TestXScanProgEqual(t *testing.T) {
 	})
 
 	// Every truncation from the first scan on of the small files (every
-	// 7th with -short), and those of the larger ones at 64 points.
+	// 7th with -short), and those of the larger ones at 64 points. Under
+	// the race detector, which implies -short (raceShort), a quarter of
+	// those: the comparison is serial, the race detector finds nothing in
+	// it, and it made this subtest take 98 s of the package's run on an
+	// M5 Pro; the other legs compare them all.
 	t.Run("truncated", func(t *testing.T) {
 		n, scans := 0, 0
+		thin := 1
+		if encRaceEnabled {
+			thin = 4
+		}
 		for i, f := range files {
 			data := readFile(t, f)
 			name := filepath.Base(f)
@@ -259,9 +267,9 @@ func TestXScanProgEqual(t *testing.T) {
 			step := 1
 			switch {
 			case len(data) > 4096:
-				step = max(1, (len(data)-es)/64)
+				step = max(1, (len(data)-es)/(64/thin))
 			case short:
-				step = 7 + i%3
+				step = (7 + i%3) * thin
 			}
 			for k := max(0, es-4); k < len(data); k += step {
 				scans += xProgCheck(t, fmt.Sprintf("%s[:%d]", name, k), data[:k], readers[0].mk)
