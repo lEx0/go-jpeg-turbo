@@ -365,7 +365,13 @@ None of these changes the decoded pixels or the encoded bytes, as long as
 - **Panics while encoding.** If `At` or the writer panics, or a malformed
   image makes `Encode` panic, in the middle of the image, fewer bytes may
   have reached the writer, because the output is buffered in larger chunks.
-  The panic value is the same.
+  The panic value is the same, unless both would panic: `image/jpeg` hands
+  each 4096 bytes of output to the writer as soon as it has them, so a
+  writer that panics at its first `Write` stops it before it reads a bad
+  pixel past that point, where `Encode` reaches the pixel first and panics
+  with its value (a 256×256 `*image.NRGBA` whose `At` panics at (10, 200)
+  and a writer that always panics: `image/jpeg` panics with the writer's
+  value, `Encode` with `At`'s).
 - **`At` calls.** For image types without a fast path, `Encode` calls `At`
   once per pixel, in the order of `image/jpeg`'s first call for each pixel;
   `image/jpeg` calls it again for the edge pixels of partial blocks. So an

@@ -28,8 +28,10 @@
 //
 // With Subsampling at SubsamplingAuto (or a subsampling that resolves to
 // jpeg.Encode's choice for the image) the bytes, the errors and the panics
-// are those of jpeg.Encode at the same quality, which are image/jpeg's,
-// except that a nil image is an error and not a panic.
+// are those of jpeg.Encode at the same quality, which are image/jpeg's
+// (but where the module's README says otherwise: when the writer and the
+// image would both panic, the image's panic may come first), except that
+// a nil image is an error and not a panic.
 // Any other subsampling writes the file that image/jpeg's encoder would
 // write with those sampling factors: the same header segments (no JFIF
 // APP0 segment, one DQT segment with jpeg.Encode's tables, the Huffman
