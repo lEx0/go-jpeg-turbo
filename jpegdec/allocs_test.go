@@ -26,6 +26,7 @@ import (
 	"context"
 	"image"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/lEx0/go-jpeg-turbo/jpegdec"
@@ -235,6 +236,77 @@ func TestAllocsAlternate(t *testing.T) {
 			var err error
 			if n := testing.AllocsPerRun(10, func() { i++; err = c.f() }); n != 0 || err != nil {
 				t.Errorf("%s: %s: %v allocations, error %v", name, c.name, n, err)
+			}
+		}
+	}
+}
+
+// TestAllocsThreads bounds what UseThreads adds to a warm Decoder's
+// DecodeInto and DecodeIntoRGBA, at the default thresholds, where these
+// inputs take one parallel stage, the conversion in bands. On an M5 Pro
+// that costs 3 allocations with no helper (GOMAXPROCS 1), 9 with one, 15
+// with three and 26 to 27 with six (GOMAXPROCS 15: the bands of these
+// frames leave work for six), so at most 4 per helper plus 8 per call.
+// testing.AllocsPerRun runs with GOMAXPROCS at 1, which leaves no budget
+// for helpers, so this counts the process's mallocs over the calls at the
+// GOMAXPROCS of the test.
+func TestAllocsThreads(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector changes the allocations")
+	}
+	for _, f := range []string{
+		"../testdata/bench/photo-960x1280-q75-420.jpg",
+		"../testdata/bench/photo-960x1280-q85-420-prog.jpg",
+		"../testdata/bench/photo-960x1280-q92-422-rst.jpg",
+		"../testdata/bench/photo-1920x2560-q85-gray.jpg",
+	} {
+		data := readFile(t, f)
+		d, err := jpegdec.NewDecoderBytes(nil, &jpegdec.Options{UseThreads: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := jpegdec.CountsForTest(d)
+		var (
+			nrgba *image.NRGBA
+			rgba  *image.RGBA
+		)
+		for _, c := range []struct {
+			name string
+			f    func() error
+		}{
+			{"DecodeInto", func() error {
+				d.ResetBytes(data)
+				nrgba, err = d.DecodeInto(nrgba)
+				return err
+			}},
+			{"DecodeIntoRGBA", func() error {
+				d.ResetBytes(data)
+				rgba, err = d.DecodeIntoRGBA(rgba)
+				return err
+			}},
+		} {
+			for range 3 { // warm
+				if err := c.f(); err != nil {
+					t.Fatalf("%s: %s: %v", f, c.name, err)
+				}
+			}
+			const runs = 20
+			runtime.GC()
+			before := read()
+			var m0, m1 runtime.MemStats
+			runtime.ReadMemStats(&m0)
+			for range runs {
+				if err := c.f(); err != nil {
+					t.Fatalf("%s: %s: %v", f, c.name, err)
+				}
+			}
+			runtime.ReadMemStats(&m1)
+			allocs := float64(m1.Mallocs-m0.Mallocs) / runs
+			helpers := float64(read().Helpers-before.Helpers) / runs
+			t.Logf("%s: %s: %.2f allocations, %.2f helpers per call", filepath.Base(f), c.name, allocs, helpers)
+			if allocs > 4*helpers+8 {
+				t.Errorf("%s: %s: %.2f allocations per call with %.2f helpers, want at most 4 per helper plus 8",
+					filepath.Base(f), c.name, allocs, helpers)
 			}
 		}
 	}
