@@ -175,7 +175,9 @@ func (f Features) Ratio() (r image.YCbCrSubsampleRatio, ok bool)
 
 // Decoder keeps its memory between calls: once warm, Reset followed by a
 // DecodeInto* or DecodeIntoNative call without UseThreads allocates nothing
-// (Decode returns a new image; UseThreads adds a few allocations per helper).
+// for an input of the same layout (size, colour space, sampling, baseline or
+// progressive) as an earlier one (Decode returns a new image; UseThreads adds
+// a few allocations per helper).
 // Not safe for concurrent use.
 type Decoder struct{ /* unexported */ }
 

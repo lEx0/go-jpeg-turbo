@@ -161,3 +161,81 @@ func TestAllocs(t *testing.T) {
 		}
 	}
 }
+
+// TestAllocsAlternate checks the claim for different inputs of the same
+// layout, as the frames of a video are: a warm Decoder that alternates
+// between two of them, each into the result of the same call for the
+// other, allocates nothing.
+func TestAllocsAlternate(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector changes the allocations")
+	}
+	for _, pair := range [][2]string{
+		{"../testdata/video-001.q50.420.jpeg", "../testdata/video-001.restart2.jpeg"},
+		{"../testdata/video-001.jpeg", "../testdata/video-001.q50.444.jpeg"},
+		{"../testdata/video-001.q50.420.progressive.jpeg", "../testdata/video-001.separate.dc.progression.progressive.jpeg"},
+		{"../testdata/video-001.progressive.jpeg", "../testdata/video-001.q50.444.progressive.jpeg"},
+		{"../testdata/video-005.gray.jpeg", "../testdata/video-005.gray.q50.jpeg"},
+	} {
+		in := [2][]byte{readFile(t, pair[0]), readFile(t, pair[1])}
+		name := filepath.Base(pair[0]) + "+" + filepath.Base(pair[1])
+		// The same layout; the restart interval may differ.
+		fa, fb := findFrame(in[0]), findFrame(in[1])
+		if fa == nil || fb == nil || bytes.Equal(in[0], in[1]) {
+			t.Fatalf("%s: no frame, or the same input", name)
+		}
+		fa.ri, fb.ri = 0, 0
+		if *fa != *fb {
+			t.Fatalf("%s: the frames differ: %+v, %+v", name, *fa, *fb)
+		}
+		d := new(jpegdec.Decoder)
+		r := bytes.NewReader(nil)
+		var (
+			native image.Image
+			nrgba  *image.NRGBA
+			rgba   *image.RGBA
+			err    error
+		)
+		for i := range 2 {
+			d.ResetBytes(in[i])
+			if native, err = d.DecodeIntoNative(native); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if nrgba, err = d.DecodeInto(nrgba); err != nil {
+				t.Fatal(err)
+			}
+			if rgba, err = d.DecodeIntoRGBA(rgba); err != nil {
+				t.Fatal(err)
+			}
+		}
+		i := 0
+		for _, c := range []struct {
+			name string
+			f    func() error
+		}{
+			{"ResetBytes, DecodeIntoNative", func() error {
+				d.ResetBytes(in[i%2])
+				_, err := d.DecodeIntoNative(native)
+				return err
+			}},
+			{"Reset, DecodeInto", func() error {
+				r.Reset(in[i%2])
+				if err := d.Reset(r); err != nil {
+					return err
+				}
+				_, err := d.DecodeInto(nrgba)
+				return err
+			}},
+			{"ResetBytes, DecodeIntoRGBA", func() error {
+				d.ResetBytes(in[i%2])
+				_, err := d.DecodeIntoRGBA(rgba)
+				return err
+			}},
+		} {
+			var err error
+			if n := testing.AllocsPerRun(10, func() { i++; err = c.f() }); n != 0 || err != nil {
+				t.Errorf("%s: %s: %v allocations, error %v", name, c.name, n, err)
+			}
+		}
+	}
+}

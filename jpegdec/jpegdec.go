@@ -38,7 +38,8 @@
 // A Decoder reads its whole input into memory (or uses a byte slice in
 // place, with NewDecoderBytes), then decodes it on each call. Reset and
 // ResetBytes give it the next input and keep its memory, so that a warm
-// Decoder decodes into the previous result without allocating. The package
+// Decoder decodes an input of the same layout as the last (the frames of
+// a video) into the previous result without allocating. The package
 // functions borrow Decoders from a process-wide pool.
 //
 // The API follows the decoder of go-webp v2.1.0

@@ -38,9 +38,13 @@ import (
 // frames, convert from. Once warm, Reset (from a reader whose input fits
 // in the memory kept from earlier inputs) or ResetBytes, followed by
 // DecodeIntoNative, DecodeInto or DecodeIntoRGBA into the result of the
-// same call for an earlier image of the same type and at least the same
-// size, allocates nothing without UseThreads. Decode returns a new image
-// on every call; UseThreads adds a few allocations per helper.
+// same call for an earlier input of the same layout, allocates nothing
+// without UseThreads. The same layout is the same width, height, colour
+// space, sampling factors and kind of frame (baseline or progressive), as
+// the same input decoded again or the frames of a video have: an input of
+// another layout may need planes or coefficients of other sizes, even
+// for an image of the same type and size. Decode returns a new image on
+// every call; UseThreads adds a few allocations per helper.
 //
 // The memory stays with the Decoder until it is dropped. For a 4:2:0
 // image it is about 1.5 bytes per pixel of planes where they are not
