@@ -500,9 +500,10 @@ service, and the data behind it:
 Two more packages add what `image/jpeg`'s API has no room for, and keep its
 results. Importing them changes nothing in package `jpeg`, and a program
 that imports `jpeg` alone links none of their code (G5 of `make gates`).
-Their API is experimental and may change in a minor release. The design,
-the contracts that tie them to package `jpeg` and the plan for what comes
-next are in [docs/extended-api.md](docs/extended-api.md).
+They are experimental until v0.3.0: their API may change in a minor
+release before then. The design, the contracts that tie them to package
+`jpeg` and the plan for what comes next are in
+[docs/extended-api.md](docs/extended-api.md).
 
 - [**`jpegdec`**](https://pkg.go.dev/github.com/lEx0/go-jpeg-turbo/jpegdec)
   decodes as `jpeg.Decode` does: every image is `reflect.DeepEqual` to

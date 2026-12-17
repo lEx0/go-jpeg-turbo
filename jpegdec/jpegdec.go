@@ -56,8 +56,8 @@
 // with go-webp.
 //
 // Importing jpegdec changes nothing in package jpeg, and registers no
-// format with package image. The API is experimental: it may change in a
-// minor release until it is declared stable.
+// format with package image. The package is experimental until v0.3.0
+// of this module: its API may change in a minor release before then.
 package jpegdec
 
 import (

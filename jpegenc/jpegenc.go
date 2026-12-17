@@ -45,8 +45,9 @@
 // NewEncoder allocates the Encoder.
 //
 // The package is experimental until v0.3.0 of this module: its API may
-// still change. Progressive encoding, optimised Huffman tables, restart
-// intervals and metadata are planned and not here yet.
+// change in a minor release before then. Progressive encoding, optimised
+// Huffman tables, restart intervals and metadata are planned and not here
+// yet.
 package jpegenc
 
 import (
