@@ -178,14 +178,16 @@ func (d *Decoder) Decode() (image.Image, error) {
 	return m, convErr(err)
 }
 
-// DecodeContext is Decode under ctx, which must not be nil. If ctx is done
-// when DecodeContext is called, it returns ctx.Err() without decoding;
+// DecodeContext is Decode under ctx, which must not be nil (it panics on
+// a nil ctx). If ctx is done when DecodeContext is called, it returns
+// ctx.Err() without decoding, before the error of a failed Reset;
 // otherwise the decode checks ctx at least before every 4 KB of input that
 // it reads, and once a check finds ctx done, DecodeContext returns
 // ctx.Err() itself (not wrapped), once the helper goroutines of the call
 // have exited. Otherwise its result is Decode's. A ctx whose Done method
 // returns nil is never checked.
 func (d *Decoder) DecodeContext(ctx context.Context) (image.Image, error) {
+	needContext(ctx)
 	d.init()
 	m, err := d.x.Decode(ctx)
 	return m, convErr(err)
@@ -226,6 +228,7 @@ func (d *Decoder) DecodeIntoNative(dst image.Image) (image.Image, error) {
 // DecodeIntoNativeContext is DecodeIntoNative under ctx, as DecodeContext
 // is Decode under ctx.
 func (d *Decoder) DecodeIntoNativeContext(ctx context.Context, dst image.Image) (image.Image, error) {
+	needContext(ctx)
 	d.init()
 	m, err := d.x.DecodeIntoNative(ctx, dst)
 	return m, convErr(err)
@@ -259,6 +262,7 @@ func (d *Decoder) DecodeInto(dst *image.NRGBA) (*image.NRGBA, error) {
 // DecodeIntoContext is DecodeInto under ctx, as DecodeContext is Decode
 // under ctx.
 func (d *Decoder) DecodeIntoContext(ctx context.Context, dst *image.NRGBA) (*image.NRGBA, error) {
+	needContext(ctx)
 	d.init()
 	m, err := d.x.DecodeInto(ctx, dst)
 	return m, convErr(err)
@@ -275,6 +279,7 @@ func (d *Decoder) DecodeIntoRGBA(dst *image.RGBA) (*image.RGBA, error) {
 // DecodeIntoRGBAContext is DecodeIntoRGBA under ctx, as DecodeContext is
 // Decode under ctx.
 func (d *Decoder) DecodeIntoRGBAContext(ctx context.Context, dst *image.RGBA) (*image.RGBA, error) {
+	needContext(ctx)
 	d.init()
 	m, err := d.x.DecodeIntoRGBA(ctx, dst)
 	return m, convErr(err)

@@ -232,3 +232,36 @@ func TestContextPackage(t *testing.T) {
 		t.Errorf("done ctx: %v, want context.Canceled", err)
 	}
 }
+
+// TestNilContext checks that every *Context function and method panics
+// on a nil ctx, before it reads or decodes anything, with a message that
+// names the cause; the functions without a ctx take none.
+func TestNilContext(t *testing.T) {
+	data := readFile(t, "../testdata/video-001.q50.420.jpeg")
+	d, _ := jpegdec.NewDecoderBytes(data, nil)
+	var nilCtx context.Context
+	for _, c := range []struct {
+		name string
+		f    func()
+	}{
+		{"DecodeContext", func() { jpegdec.DecodeContext(nilCtx, bytes.NewReader(data), nil) }},
+		{"DecodeIntoContext", func() { jpegdec.DecodeIntoContext(nilCtx, bytes.NewReader(data), nil, nil) }},
+		{"DecodeIntoNativeContext", func() { jpegdec.DecodeIntoNativeContext(nilCtx, bytes.NewReader(data), nil, nil) }},
+		{"Decoder.DecodeContext", func() { d.DecodeContext(nilCtx) }},
+		{"Decoder.DecodeIntoNativeContext", func() { d.DecodeIntoNativeContext(nilCtx, nil) }},
+		{"Decoder.DecodeIntoContext", func() { d.DecodeIntoContext(nilCtx, nil) }},
+		{"Decoder.DecodeIntoRGBAContext", func() { d.DecodeIntoRGBAContext(nilCtx, nil) }},
+	} {
+		func() {
+			defer func() {
+				if p := recover(); p != "jpegdec: nil Context" {
+					t.Errorf("%s: panic %v, want %q", c.name, p, "jpegdec: nil Context")
+				}
+			}()
+			c.f()
+		}()
+	}
+	if _, err := jpegdec.Decode(bytes.NewReader(data), nil); err != nil {
+		t.Errorf("Decode: %v", err)
+	}
+}

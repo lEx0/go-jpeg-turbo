@@ -667,3 +667,33 @@ func TestAllocs(t *testing.T) {
 		}
 	}
 }
+
+// TestNilContext checks that every *Context function and method panics
+// on a nil ctx, before it writes or checks anything, with a message that
+// names the cause.
+func TestNilContext(t *testing.T) {
+	m := image.NewGray(image.Rect(0, 0, 8, 8))
+	e, err := jpegenc.NewEncoder(m, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nilCtx context.Context
+	for _, c := range []struct {
+		name string
+		f    func()
+	}{
+		{"EncodeContext", func() { jpegenc.EncodeContext(nilCtx, io.Discard, m, nil) }},
+		{"EncodeContext with invalid options", func() { jpegenc.EncodeContext(nilCtx, io.Discard, m, &jpegenc.Options{Quality: -1}) }},
+		{"Encoder.EncodeContext", func() { e.EncodeContext(nilCtx, io.Discard) }},
+		{"Encoder.AppendContext", func() { e.AppendContext(nilCtx, nil) }},
+	} {
+		func() {
+			defer func() {
+				if p := recover(); p != "jpegenc: nil Context" {
+					t.Errorf("%s: panic %v, want %q", c.name, p, "jpegenc: nil Context")
+				}
+			}()
+			c.f()
+		}()
+	}
+}

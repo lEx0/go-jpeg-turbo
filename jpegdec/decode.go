@@ -41,9 +41,19 @@ import (
 var pool bufpool.List[*Decoder]
 
 // noContext is the context of the calls that take none: nil, which
-// internal/ctxio and the internal decoder never check. (The *Context
-// functions require a non-nil ctx, as the standard library's do.)
+// internal/ctxio and the internal decoder never check. The *Context
+// functions and methods require a non-nil ctx (needContext).
 var noContext context.Context
+
+// needContext panics if ctx is nil. The *Context functions and methods
+// require a context, as the standard library's do, and jpegenc's panic on
+// a nil one; without the check a nil ctx would pass here as no context
+// at all, which would hide the caller's bug until it calls jpegenc.
+func needContext(ctx context.Context) {
+	if ctx == nil {
+		panic("jpegdec: nil Context")
+	}
+}
 
 // borrow returns a Decoder from pool, or a new one, with the options that
 // o stands for and the input that r holds, read under ctx (nil: never
@@ -80,10 +90,11 @@ func giveBack(d *Decoder) {
 // with a pooled Decoder. It is safe for concurrent use. options may be
 // nil.
 func Decode(r io.Reader, options *Options) (image.Image, error) {
-	return DecodeContext(noContext, r, options)
+	return decode(noContext, r, options)
 }
 
-// DecodeContext is Decode under ctx, which must not be nil: if ctx is done
+// DecodeContext is Decode under ctx, which must not be nil (it panics on
+// a nil ctx). Invalid options are reported first; then, if ctx is done
 // when it is called, it returns ctx.Err() before reading r; otherwise it
 // checks ctx before every Read of r, and the decode checks it as
 // Decoder.DecodeContext does. Once a check finds ctx done, it returns
@@ -92,6 +103,12 @@ func Decode(r io.Reader, options *Options) (image.Image, error) {
 // (http.NewRequestWithContext for a response body, or
 // http.ResponseController.SetReadDeadline for a request body).
 func DecodeContext(ctx context.Context, r io.Reader, options *Options) (image.Image, error) {
+	needContext(ctx)
+	return decode(ctx, r, options)
+}
+
+// decode is DecodeContext, with a nil ctx for no context.
+func decode(ctx context.Context, r io.Reader, options *Options) (image.Image, error) {
 	d, err := borrow(ctx, r, options)
 	if err != nil {
 		return nil, err
@@ -105,12 +122,18 @@ func DecodeContext(ctx context.Context, r io.Reader, options *Options) (image.Im
 // Decoder.DecodeInto does, with a pooled Decoder. It is safe for
 // concurrent use (with different dsts). options may be nil.
 func DecodeInto(r io.Reader, dst *image.NRGBA, options *Options) (*image.NRGBA, error) {
-	return DecodeIntoContext(noContext, r, dst, options)
+	return decodeInto(noContext, r, dst, options)
 }
 
 // DecodeIntoContext is DecodeInto under ctx, as DecodeContext is Decode
 // under ctx.
 func DecodeIntoContext(ctx context.Context, r io.Reader, dst *image.NRGBA, options *Options) (*image.NRGBA, error) {
+	needContext(ctx)
+	return decodeInto(ctx, r, dst, options)
+}
+
+// decodeInto is DecodeIntoContext, with a nil ctx for no context.
+func decodeInto(ctx context.Context, r io.Reader, dst *image.NRGBA, options *Options) (*image.NRGBA, error) {
 	d, err := borrow(ctx, r, options)
 	if err != nil {
 		return nil, err
@@ -124,12 +147,19 @@ func DecodeIntoContext(ctx context.Context, r io.Reader, dst *image.NRGBA, optio
 // Decoder.DecodeIntoNative does, with a pooled Decoder. It is safe for
 // concurrent use (with different dsts). options may be nil.
 func DecodeIntoNative(r io.Reader, dst image.Image, options *Options) (image.Image, error) {
-	return DecodeIntoNativeContext(noContext, r, dst, options)
+	return decodeIntoNative(noContext, r, dst, options)
 }
 
 // DecodeIntoNativeContext is DecodeIntoNative under ctx, as DecodeContext
 // is Decode under ctx.
 func DecodeIntoNativeContext(ctx context.Context, r io.Reader, dst image.Image, options *Options) (image.Image, error) {
+	needContext(ctx)
+	return decodeIntoNative(ctx, r, dst, options)
+}
+
+// decodeIntoNative is DecodeIntoNativeContext, with a nil ctx for no
+// context.
+func decodeIntoNative(ctx context.Context, r io.Reader, dst image.Image, options *Options) (image.Image, error) {
 	d, err := borrow(ctx, r, options)
 	if err != nil {
 		return nil, err

@@ -116,6 +116,16 @@ var (
 	ErrReleased = errors.New("jpegenc: Encode called after Release")
 )
 
+// needContext panics if ctx is nil, with a message that says so, rather
+// than deep in the encode where it would first use ctx. The *Context
+// functions and methods require a context, as the standard library's do,
+// and as jpegdec's do.
+func needContext(ctx context.Context) {
+	if ctx == nil {
+		panic("jpegenc: nil Context")
+	}
+}
+
 // errTooLarge is jpeg.Encode's error for an image whose width or height is
 // 65536 or more.
 var errTooLarge = errors.New("jpeg: image is too large to encode")
@@ -227,14 +237,15 @@ func (e *Encoder) Encode(w io.Writer) error {
 	return e.EncodeContext(context.Background(), w)
 }
 
-// EncodeContext is Encode, but gives up when ctx is done: it checks ctx
-// before it writes anything and then at least once per strip of 8 or 16
-// rows of pixels, and once it observes the cancellation it returns ctx.Err(),
-// unwrapped, without writing more (w may hold a prefix of the file, and a
-// buffered w is not flushed). A ctx whose Done method returns nil
-// (context.Background, for example) is never checked. ctx must be
-// non-nil.
+// EncodeContext is Encode, but gives up when ctx is done: after the check
+// for ErrReleased, it checks ctx before it writes anything and then at
+// least once per strip of 8 or 16 rows of pixels, and once it observes
+// the cancellation it returns ctx.Err(), unwrapped, without writing more
+// (w may hold a prefix of the file, and a buffered w is not flushed). A
+// ctx whose Done method returns nil (context.Background, for example) is
+// never checked. ctx must be non-nil: EncodeContext panics on a nil ctx.
 func (e *Encoder) EncodeContext(ctx context.Context, w io.Writer) error {
+	needContext(ctx)
 	src := e.begin()
 	if src == nil {
 		return ErrReleased
@@ -255,6 +266,7 @@ func (e *Encoder) Append(dst []byte) ([]byte, error) {
 // AppendContext is Append, but gives up when ctx is done, as
 // EncodeContext does; it then returns dst and ctx.Err(), unwrapped.
 func (e *Encoder) AppendContext(ctx context.Context, dst []byte) ([]byte, error) {
+	needContext(ctx)
 	src := e.begin()
 	if src == nil {
 		return dst, ErrReleased
@@ -291,8 +303,11 @@ func Encode(w io.Writer, src image.Image, options *Options) error {
 }
 
 // EncodeContext is Encode, but gives up when ctx is done, as
-// Encoder.EncodeContext does. ctx must be non-nil.
+// Encoder.EncodeContext does. Invalid options, a nil image and one too
+// large to encode are reported first, as Encode reports them, whatever
+// ctx. ctx must be non-nil: EncodeContext panics on a nil ctx.
 func EncodeContext(ctx context.Context, w io.Writer, src image.Image, options *Options) error {
+	needContext(ctx)
 	o, err := check(src, options)
 	if err != nil {
 		return err
