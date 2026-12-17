@@ -136,7 +136,11 @@ levels:
 # (without it Rosetta reports no AVX and the tests reject the level); and
 # a GOAMD64=v3 build at the default level (avx2 there), whose binary
 # starts only with that variable. AVX-512 and its extensions need a real
-# machine (CI's levels job, when its runner has them). On an amd64
+# machine (CI's levels job, when its runner has them). JPEG_TURBO_LEVEL
+# selects the kernels of the tests of internal/jpeg (level_test.go) and,
+# through internal/leveltest, of jpegdec and jpegenc; internal/dct and
+# internal/ycc test every level the CPU reports in each leg, and the
+# drop-in facade's tests (jpeg/) run at the default level. On an amd64
 # machine the same commands run natively. -short by default (about 20 s
 # per level for internal/jpeg);
 # TESTFLAGS adds to it, e.g. make rosetta TESTFLAGS=-short=false for the

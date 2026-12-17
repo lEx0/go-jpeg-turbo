@@ -950,7 +950,7 @@ make test           # go test ./...: every test, in full
 make test-purego    # the same on the portable code (-tags purego)
 make race           # the race detector (the internal/jpeg tests then run their -short sweeps)
 make levels         # go test ./internal/jpeg once per SIMD level this machine supports
-make rosetta        # Apple silicon: the amd64 tests under Rosetta 2 at go, sse41 and avx2 (internal, jpeg, jpegdec, jpegenc)
+make rosetta        # Apple silicon: the amd64 tests under Rosetta 2 at go, sse41 and avx2 (internal, jpegdec, jpegenc; jpeg at the default level)
 make gates          # the drop-in gates of docs/extended-api.md §11 (not G2, G3) against GATESBASE
 make fuzz           # each fuzz target for FUZZTIME (default 60s)
 make vet            # go vet: default, purego, both assembly sets, the examples, the benchmarks
