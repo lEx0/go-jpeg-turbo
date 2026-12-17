@@ -106,7 +106,12 @@ type Limits struct {
 	//     DecodeInto and DecodeIntoRGBA, and the *image.RGBA or
 	//     *image.CMYK that an RGB or four-component frame decodes to.
 	// The count depends on the frame and the call only: memory that the
-	// Decoder or dst already holds counts as if it were new.
+	// Decoder or dst already holds counts as if it were new. A
+	// three-component frame that an APP0 or APP14 segment after the first
+	// SOS marker makes RGB (GetFeatures says ColorYCbCr, jpeg.Decode
+	// returns an *image.RGBA) needs that *image.RGBA as well: Decode and
+	// DecodeIntoNative compare the limit again at the end of the decode,
+	// with the count above plus 4*width*height, before they allocate it.
 	MaxMemory int64
 }
 

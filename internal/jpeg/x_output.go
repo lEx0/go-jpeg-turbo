@@ -70,7 +70,11 @@ func (x *extState) result(d *decoder) (image.Image, error) {
 		return &x.cmyk, nil
 	case d.isRGB():
 		// A dst of the type predicted, or none: an RGB frame predicted
-		// YCbCr (a late APP0 or APP14 segment) gets a new image.
+		// YCbCr (a late APP0 or APP14 segment) gets a new image, which
+		// MaxMemory did not count at the first SOS marker.
+		if err := x.lateRGBCheck(d); err != nil {
+			return nil, err
+		}
 		dst, ok := x.dst.(*image.RGBA)
 		if !ok || !x.useDst {
 			return d.convertToRGB()

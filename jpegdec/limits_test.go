@@ -39,8 +39,10 @@ import (
 // features f: width*height for MaxPixels, and for MaxMemory the planes
 // padded to whole MCUs, 264 bytes per block of every component of a
 // progressive frame, and 4*width*height for an output of four bytes per
-// pixel (packed, or an RGB or four-component frame).
-func documented(f jpegdec.Features, packed bool) (pixels, memory int64) {
+// pixel: packed, or an RGB or four-component frame, or the *image.RGBA
+// that jpeg.Decode returns (m) for a YCbCr frame that an APP0 or APP14
+// segment after its first SOS marker made RGB.
+func documented(f jpegdec.Features, packed bool, m image.Image) (pixels, memory int64) {
 	w, h, n := int64(f.Width), int64(f.Height), f.Components
 	hs, vs := make([]int64, n), make([]int64, n)
 	var maxH, maxV int64 = 1, 1
@@ -78,7 +80,8 @@ func documented(f jpegdec.Features, packed bool) (pixels, memory int64) {
 			memory += 264 * mxx * myy * hs[i] * vs[i]
 		}
 	}
-	if packed || f.ColorSpace != jpegdec.ColorGray && f.ColorSpace != jpegdec.ColorYCbCr {
+	_, late := m.(*image.RGBA)
+	if packed || late || f.ColorSpace != jpegdec.ColorGray && f.ColorSpace != jpegdec.ColorYCbCr {
 		memory += 4 * w * h
 	}
 	return w * h, memory
@@ -103,19 +106,44 @@ var limitFiles = []string{
 	"../testdata/bench/photo-960x1280-q92-422-rst.jpg",
 }
 
+// lateRGB returns data with an APP0 segment that is not JFIF and an
+// Adobe APP14 segment of transform 0 inserted at the offset at: after
+// the first SOS marker, they make a YCbCr frame RGB, and jpeg.Decode
+// returns an *image.RGBA.
+func lateRGB(data []byte, at int) []byte {
+	return slices.Concat(data[:at],
+		[]byte("\xff\xe0\x00\x07JFXX\x00"),
+		[]byte("\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00\x00"), data[at:])
+}
+
 // TestLimits is C-D4 through the public API: one below a limit gives a
 // *LimitError with the count of the documentation (Limits); at the limit
 // and above it, jpeg.Decode's result; for every call, the package
-// functions included, over limitFiles (the corpus without -short).
+// functions included, over limitFiles (the corpus without -short) and
+// frames that segments after the first SOS marker make RGB.
 func TestLimits(t *testing.T) {
 	files := limitFiles
 	if !short() {
 		files = corpusFiles(t)
 	}
-	checked := 0
+	var ins []input
 	for _, f := range files {
-		data := readFile(t, f)
-		name := filepath.Base(f)
+		ins = append(ins, input{filepath.Base(f), readFile(t, f)})
+	}
+	// The segments before EOI of a sequential frame, and between the
+	// first two scans of a progressive one.
+	seq := readFile(t, "../testdata/video-001.q50.422.jpeg")
+	prog := readFile(t, "../testdata/video-001.q50.420.progressive.jpeg")
+	sos := bytes.Index(prog, []byte{0xff, 0xda})
+	sos2 := sos + 2 + bytes.Index(prog[sos+2:], []byte{0xff, 0xda})
+	late := []input{
+		{"late APP14/sequential", lateRGB(seq, len(seq)-2)},
+		{"late APP14/progressive", lateRGB(prog, sos2)},
+	}
+	ins = append(ins, late...)
+	checked := 0
+	for _, in := range ins {
+		data, name := in.data, in.name
 		want := oracle(data)
 		if want.err != nil || want.panic != nil {
 			if short() {
@@ -157,7 +185,7 @@ func TestLimits(t *testing.T) {
 				return call(func() (*image.NRGBA, error) { return jpegdec.DecodeInto(bytes.NewReader(data), nil, o) })
 			}},
 		} {
-			pixels, memory := documented(feat, c.packed != 0)
+			pixels, memory := documented(feat, c.packed != 0, want.img)
 			what := fmt.Sprintf("%s: %s", name, c.name)
 			check := func(l jpegdec.Limits, wantErr *jpegdec.LimitError) {
 				t.Helper()
@@ -191,8 +219,18 @@ func TestLimits(t *testing.T) {
 			check(jpegdec.Limits{MaxPixels: pixels + 1, MaxMemory: memory + 1}, nil)
 		}
 	}
-	if checked < len(limitFiles) {
+	if checked < len(limitFiles)+len(late) {
 		t.Errorf("only %d files checked", checked)
+	}
+	// The late inputs test what they should: a frame that is YCbCr at
+	// its first SOS marker, and an *image.RGBA in the end.
+	for _, in := range late {
+		d, _ := jpegdec.NewDecoderBytes(in.data, nil)
+		f, err := d.GetFeatures()
+		m := oracle(in.data).img
+		if _, ok := m.(*image.RGBA); err != nil || f.ColorSpace != jpegdec.ColorYCbCr || !ok {
+			t.Errorf("%s: GetFeatures %v, %v; jpeg.Decode returns %T; want YCbCr and an *image.RGBA", in.name, f.ColorSpace, err, m)
+		}
 	}
 }
 

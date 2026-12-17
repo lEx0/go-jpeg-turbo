@@ -77,7 +77,11 @@ type XLimits struct {
 	// per pixel (DecodeInto and DecodeIntoRGBA, and the *image.RGBA and
 	// *image.CMYK that an RGB or 4-component frame decodes to). Memory that
 	// the decoder or dst already holds counts too: the count does not
-	// depend on the call's history.
+	// depend on the call's history. A three-component frame that an APP0
+	// or APP14 segment after the first SOS marker makes RGB needs the
+	// *image.RGBA too: the limit is compared again at the end of the
+	// decode, with that count plus 4*width*height, before the image is
+	// allocated (lateRGBCheck).
 	MaxMemory int64
 }
 
@@ -172,6 +176,13 @@ type xDecState struct {
 	// (H2), and the features at the first SOS marker (H3).
 	factors  [maxComponents][2]uint8
 	features XFeatures
+
+	// The image type that placeImage predicted at the first SOS marker
+	// (H4), and the count it compared with MaxMemory (0 without that
+	// limit): the output checks the limit again when a later segment
+	// makes the frame need more (lateRGBCheck).
+	pred   uint8
+	memory int64
 
 	// The images that the decoder's img1 and img3 point to when the
 	// planes are not the core's, and the results that point into dst's
@@ -478,6 +489,7 @@ func (s *xDecState) begin(mode xMode, dst image.Image) {
 	s.src = xSliceReader{data: s.data}
 	s.mode, s.dst, s.useDst, s.planes = mode, dst, false, xPlanesCore
 	s.factors, s.features = [maxComponents][2]uint8{}, XFeatures{}
+	s.pred, s.memory = 0, 0
 }
 
 // end drops what the call referred to, so that x does not keep dst, ctx,
@@ -607,6 +619,27 @@ func xMemory(d *decoder, l imgLayout, mxx, myy int, pred uint8, packed bool) int
 	return n
 }
 
+// lateRGBCheck checks MaxMemory again for a frame that placeImage
+// predicted YCbCr and that an APP0 or APP14 segment after the first SOS
+// marker made RGB: Decode converts its planes into a new *image.RGBA,
+// which placeImage did not count. The count is then xMemory's for an RGB
+// prediction, placeImage's plus 4*width*height. result calls it before it
+// allocates the image (and before convertToRGB's own error, as the limit
+// at the first SOS marker comes before the errors of the scans), so that
+// the limit still stops the decode before it allocates what it bounds.
+func (x *extState) lateRGBCheck(d *decoder) error {
+	max := x.limits.MaxMemory
+	if max <= 0 || x.pred == XColorRGB || x.mode == xModePacked {
+		// No limit; the RGBA was counted; or the output is packed, which
+		// counts four bytes per pixel whatever the type.
+		return nil
+	}
+	if n := x.memory + 4*int64(d.width)*int64(d.height); n > max {
+		return &XLimitError{Limit: "MaxMemory", Value: n, Max: max}
+	}
+	return nil
+}
+
 // placeImage is the makeImg hook (H4): it checks MaxMemory and puts the
 // planes where the call wants them. Decode's new image (and that of a dst
 // of another type) comes from decoder.makeImg, so that it is exactly
@@ -617,10 +650,13 @@ func xMemory(d *decoder, l imgLayout, mxx, myy int, pred uint8, packed bool) int
 func (x *extState) placeImage(d *decoder, mxx, myy int) error {
 	l := d.layout(mxx, myy)
 	pred := xPredict(d)
+	x.pred, x.memory = pred, 0
 	if max := x.limits.MaxMemory; max > 0 {
-		if n := xMemory(d, l, mxx, myy, pred, x.mode == xModePacked); n > max {
+		n := xMemory(d, l, mxx, myy, pred, x.mode == xModePacked)
+		if n > max {
 			return &XLimitError{Limit: "MaxMemory", Value: n, Max: max}
 		}
+		x.memory = n
 	}
 
 	var dstGray *image.Gray

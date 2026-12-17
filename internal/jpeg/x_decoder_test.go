@@ -705,17 +705,33 @@ var xLimitFiles = []string{
 }
 
 // TestXLimits is C-D4: below a limit, *XLimitError with the count; at the
-// limit and above it, Decode's result; in every mode.
+// limit and above it, Decode's result; in every mode. The inputs are
+// xLimitFiles (the corpus without -short) and a YCbCr frame that an APP0
+// and an APP14 segment after its first scan make RGB, whose *image.RGBA
+// the limit counts at the end (lateRGBCheck).
 func TestXLimits(t *testing.T) {
 	files := xLimitFiles
 	if !testing.Short() {
 		files = corpusFiles(t)
 	}
+	type input struct {
+		name string
+		data []byte
+	}
+	var ins []input
+	for _, f := range files {
+		ins = append(ins, input{filepath.Base(f), readFile(t, f)})
+	}
+	prog := readFile(t, "../../testdata/video-001.q50.420.progressive.jpeg")
+	sos := bytes.Index(prog, []byte{0xff, sosMarker})
+	sos2 := sos + 2 + bytes.Index(prog[sos+2:], []byte{0xff, sosMarker})
+	ins = append(ins, input{"late APP14", slices.Concat(prog[:sos2],
+		[]byte("\xff\xe0\x00\x07JFXX\x00"),
+		[]byte("\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00\x00"), prog[sos2:])})
 	x := NewXDecoder()
 	var checked int
-	for _, f := range files {
-		data := readFile(t, f)
-		name := filepath.Base(f)
+	for _, in := range ins {
+		data, name := in.data, in.name
 		want := decodeOurs(bytes.NewReader(data))
 		if want.err != nil {
 			if testing.Short() {
@@ -738,7 +754,11 @@ func TestXLimits(t *testing.T) {
 			{xModePacked, nil},
 			{xModePacked, (*image.RGBA)(nil)},
 		} {
-			pixels, memory := xTestEstimate(t, data, feat.ColorSpace, call.mode == xModePacked)
+			pred := feat.ColorSpace
+			if _, ok := want.img.(*image.RGBA); ok {
+				pred = XColorRGB // a late APP0 or APP14 segment
+			}
+			pixels, memory := xTestEstimate(t, data, pred, call.mode == xModePacked)
 			what := fmt.Sprintf("%s: %s", name, xModeName(call.mode, call.dst))
 			check := func(l XLimits, wantErr *XLimitError) {
 				t.Helper()
@@ -776,8 +796,17 @@ func TestXLimits(t *testing.T) {
 			check(XLimits{MaxPixels: pixels + 1, MaxMemory: memory + 1}, nil)
 		}
 	}
-	if checked < len(xLimitFiles) {
+	if checked < len(xLimitFiles)+1 {
 		t.Errorf("only %d files checked", checked)
+	}
+	// The late input tests what it should: YCbCr at the first SOS
+	// marker, an *image.RGBA in the end.
+	late := ins[len(ins)-1]
+	x.ResetBytes(late.data)
+	f, err := x.Features()
+	m := decodeOurs(bytes.NewReader(late.data)).img
+	if _, ok := m.(*image.RGBA); err != nil || f.ColorSpace != XColorYCbCr || !ok {
+		t.Errorf("%s: Features %v, %v; Decode returns %T; want YCbCr and an *image.RGBA", late.name, f.ColorSpace, err, m)
 	}
 
 	// The limits come after the checks of the segments that Decode makes
