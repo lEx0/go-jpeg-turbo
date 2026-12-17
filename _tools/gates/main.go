@@ -47,7 +47,9 @@
 //	    lacks, but the few of g5NewSymbols (a function that phase 0 added
 //	    to the core). Control builds that make NewXDecoder reachable must
 //	    show the names and the symbols, or the checks are blind.
-//	g6  the fork sentinel hashes (TestXForkSentinel).
+//	g6  the fork sentinels: the hashes of the originals of the forked
+//	    code (TestXForkSentinel, TestXBandsForkSentinel, TestXForkSums)
+//	    and the generated strip encoders (TestGenStripFresh).
 //	g7  the fast-path counters (TestXCounts).
 //
 // G2 (benchmarks) and G3 (the test suites, make rosetta) are not here: they
@@ -359,27 +361,42 @@ func tail(b []byte, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// gateTest runs the test behind gate g in the codec package of t. go test
-// passes when -run matches no test, so the test's own PASS line must be
-// in the output.
+// gateTests are the tests behind the gates that are tests. G6 has one
+// per kind of copy of the core: the progressive scan loop
+// (TestXForkSentinel), the loop of reconstructProgressiveImage in the
+// conversion bands (TestXBandsForkSentinel), the colour conversions and
+// makeImg that the output reuses (TestXForkSums), and the strip
+// encoders that genstrip generates from the encoder's sources
+// (TestGenStripFresh).
+var gateTests = map[string][]string{
+	"g4": {"TestXDecoderSize"},
+	"g6": {"TestXForkSentinel", "TestXBandsForkSentinel", "TestXForkSums", "TestGenStripFresh"},
+	"g7": {"TestXCounts"},
+}
+
+// gateTest runs the tests behind gate g in the codec package of t. go
+// test passes when -run matches no test, so each test's own PASS line
+// must be in the output.
 func gateTest(g string, t *tree) result {
-	name := map[string]string{
-		"g4": "TestXDecoderSize",
-		"g6": "TestXForkSentinel",
-		"g7": "TestXCounts",
-	}[g]
+	names := gateTests[g]
 	r := result{gate: g}
-	out, err := goCmd(t.dir, nil, "test", "-count=1", "-v", "-run", "^"+name+"$", "./"+t.codec)
+	out, err := goCmd(t.dir, nil, "test", "-count=1", "-v", "-run", "^("+strings.Join(names, "|")+")$", "./"+t.codec)
 	fmt.Print(string(out))
+	var missing []string
+	for _, name := range names {
+		if !bytes.Contains(out, []byte("--- PASS: "+name+" ")) {
+			missing = append(missing, name)
+		}
+	}
 	switch {
 	case err != nil:
-		r.summary = append(r.summary, name+" failed")
-	case !bytes.Contains(out, []byte("--- PASS: "+name+" ")):
-		r.summary = append(r.summary, name+" did not run: no such test in ./"+t.codec)
+		r.summary = append(r.summary, strings.Join(names, ", ")+": failed")
+	case len(missing) > 0:
+		r.summary = append(r.summary, strings.Join(missing, ", ")+" did not run: no such test in ./"+t.codec)
 	default:
 		r.ok = true
-		r.summary = append(r.summary, name+" passed")
-		// The test's log lines (t.Logf), such as G4's size.
+		r.summary = append(r.summary, strings.Join(names, ", ")+" passed")
+		// The tests' log lines (t.Logf), such as G4's size.
 		for _, l := range strings.Split(string(out), "\n") {
 			if strings.HasPrefix(l, "    ") && strings.Contains(l, "_test.go:") {
 				r.summary = append(r.summary, strings.TrimSpace(l))
