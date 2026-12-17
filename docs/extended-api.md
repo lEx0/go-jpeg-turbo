@@ -79,6 +79,9 @@ internal/jpeg/     package jpeg: today's codec (git mv), all white-box tests (in
             x_enc_store.go x_enc_std.go x_enc_huffgen.go x_enc_prog.go x_enc_markers.go  (PE1)
             x_enc_prog_mt.go (PE2)   x_enc_opt.go x_enc_meta.go x_enc_rst.go (3D)
 internal/workers/ internal/bufpool/    go-webp v2.1.0 ports
+internal/ctxio/                        go-webp v2.1.0 port: reads the input under a context
+internal/encref/                       reference encoder of the subsamplings (C-E0), for tests (3A)
+internal/leveltest/                    JPEG_TURBO_LEVEL for the tests of jpegdec and jpegenc
 internal/ycc/ internal/dct/            + phase 2/3 kernels, optional progressive prepare kernels (PE3)
 jpegdec/ jpegenc/                      opt-in API
 benchmarks/        separate module (exists); add jpegdec/jpegenc codecs and progressive inputs
@@ -803,6 +806,21 @@ Oracles land before their implementations (0D before PE1; G6 and G7 in phase 0).
 The user accepted the recommendations of Q1–Q8 (Q1–Q6 and Q8 as written), with one change to Q7; Q9 is open:
 - **Q7:** development and merges run on M5 plus Rosetta 2 (go, sse41, avx2) and CI until the code is stable and working; at the end the user provides an amd64 machine with AVX-512 and AMX for one day for the amd64 timings, AVX-512 execution and the final calibration. No other amd64 hardware is used in between.
 - **Q2:** D1–D3 and the encoder go ahead; PD2 starts only after the user has read the patent claims and cleared it.
+
+### Phase 1 deviations (review of 2026-12-17)
+
+Phase 1 (1A, 1D, PD1 and 3A, integrated on `feature/extended-api` from d19f5c4) differs from the sections above as follows. The sections keep the plan; this list is what was built, and why.
+
+- **D3a and D3c dropped (§8.2, §8.3).** Neither met the kill criterion of 3% geomean on M5 over the progressive bench set. D3c (deferred corrections, one shift per symbol) gained +0.61% on top of D3a and D3b, within a 5.04% spread of code placements, and made two of the three 150×103 inputs 14% and 16% slower. The integration kept D3a at 3.18% on top of D3b, against the 3% bar with a 0.81% spread; measured again over the nine files of the set (`benchmarks/data/prog` and the 12-megapixel files of `benchmarks/gen.sh`), 10 rotated rounds at four code placements on an M5 Pro, it gained 2.64–2.82% in one run and 2.22–2.92% in a second, below the bar at every placement, so it was dropped too, and `decBlockACRefine` is called unchanged. *For the user to confirm:* the drop, which the integration's single measurement had not called for. What remains of PD1 is D3b: `Decode` of a `Decoder` takes 8.53–8.87% less time than with `decScanProg` and 11.10–11.99% less than `jpeg.Decode` over those nine files, and no file of twenty is slower than with `jpeg.Decode` (the closest is 5.6% faster).
+- **Conversion bands (§5.3, §9).** They run for `DecodeInto` and `DecodeIntoRGBA` only; `DecodeIntoNative`'s RGB and CMYK conversions stay serial. Besides "≥ 64 rows per band" they need at least two bands and an estimated cost (`xPackPixelCost`) of at least `xMinWork` (1 ms).
+- **Packages (§3).** `internal/encref` (3A) is the reference encoder of the chroma subsamplings (C-E0) that the tests of `internal/jpeg` and `jpegenc` compare with. `internal/ctxio` (go-webp's, before phase 1) reads the input under a context. `internal/leveltest` applies `JPEG_TURBO_LEVEL` to the tests of `jpegdec` and `jpegenc` (`make rosetta`); the facade's tests in `jpeg/` stay at the default level, as drop-in code.
+- **API (§4).** `XContext` is declared once, in `x_decoder.go`, and serves the decoder and the encoder. `jpegdec` exports `ErrOptions` and `ColorSpace.String` beyond §4.1. A nil `context.Context` panics with "jpegdec: nil Context" or "jpegenc: nil Context" at the call, after the options and `ErrReleased` checks (§9). A warm `Decoder` allocates nothing for an input of the same layout (size, colour space, sampling, baseline or progressive) as an earlier one, not for any input. `Reset` drops the previous input before it reads the next, so a panicking reader leaves the `Decoder` with an empty input. Both packages are experimental until v0.3.0, as §15 says.
+- **Threads.** One `useThreads` field, set by `SetUseThreads`, gates every parallel stage. The allocations that `UseThreads` adds are a fixed part per parallel stage and 3 to 4 per helper (3 with no helper, 9 with one, 15 with three, 26–27 with six, M5 Pro), so §13's "≤ 4 per helper" holds only from about seven helpers up; `TestAllocsThreads` allows 4 per helper plus 8 per call.
+- **Limits.** A frame that an APP14 segment after the first SOS marker makes RGB is checked against `MaxMemory`, with its `*image.RGBA`, when the decode delivers it: `xMemory` runs at that marker, before the segment.
+- **Test hooks.** `XCounts`, `XDecoder.CountsForTest` and `XZeroThresholdsForTest` are exported from `internal/jpeg` for the tests of `jpegdec`, which call the last directly and the others through `jpegdec/export_test.go` (`CountsForTest`); package `jpeg` does not reach them (G5).
+- **Gates (§11).** G5 also compares every symbol of the module in the drop-in program with the base's and allows only `(*decoder).layout`; G6 runs the four sentinels of the copies of the core. `TestXScanProgEqual` compares a quarter of its truncations under the race detector.
+- **Drop-in encoder, documented.** When the writer and the image would both panic, `image/jpeg` panics with the writer's value and `Encode` (and `jpegenc`) may panic with the image's, because the drop-in encoder buffers more output before its first `Write` (README, "What differs"). Phase 1 does not change the drop-in code.
+- **Still owed before phase 1 ships.** Each fuzz target for an hour on M5 under the lock (§13; only runs of seconds to a minute were made; `FuzzDecoder` now covers `UseThreads` at zero thresholds). CI's race, levels and test jobs re-timed on GitHub: phase 1 about doubled the M5 times of the test suites, so the 40-minute timeouts may keep about 1.5× headroom, not 3×; no push was made to time them.
 
 ## Sources
 
