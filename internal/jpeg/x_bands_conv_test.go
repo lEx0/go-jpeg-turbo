@@ -84,7 +84,7 @@ func xPackDst(rgba bool, n int) image.Image {
 // xPackCheck makes a DecodeInto and a DecodeIntoRGBA call of x on in, into
 // dirty destinations, and compares them with draw.Draw of Decode's image.
 // Where the decode succeeds, it checks the counts of the conversion: one
-// conversion per call, in bands when the frame has rows rows >= 2 (the
+// conversion per call, in bands when the frame has at least 2 rows (the
 // thresholds must be 0 and the band size xConvMinRows), with
 // min(bands-1, budget) helpers each, none if the budget is exhausted. The
 // final pass of a progressive frame must not run in bands (the noBands
