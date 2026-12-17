@@ -535,10 +535,16 @@ code as the noise control; the commit messages of
 `internal/jpeg/x_prog_kern.go` and `x_bands.go` record the method and the
 numbers):
 
-- **Progressive scans,** without options: `jpegdec` decodes them with
-  forked serial kernels. Over 16 progressive files, `Decode` of a
-  `Decoder` took 11.1% less time than with the core's scan loop and 12.1%
-  less than `jpeg.Decode` (geomean, no file slower; M5).
+- **Progressive scans,** without options: `jpegdec` decodes them with a
+  fork of the core's progressive scan loop. Over the nine files of the
+  progressive benchmark set (`benchmarks/data/prog` and the 12-megapixel
+  files of `benchmarks/gen.sh`), `Decode` of a `Decoder` took 8.5–8.9%
+  less time than with the core's scan loop and 11.1–12.0% less than
+  `jpeg.Decode` (geomean, at four code placements); over those and 11
+  more (the 150×103 progressive files of `testdata`, its 960×1280 one,
+  and `jpegtran -progressive` of its two 1920×2560 files), 7.4–7.7% and
+  12.8–13.3%. No file was slower than with `jpeg.Decode`: at worst 5.6%
+  faster (M5).
 - **The final pass of large progressive frames,** with `UseThreads`: in
   bands on helper goroutines, 1.10–1.34x faster decodes of 1920×2560 and
   12-megapixel progressive files at `GOMAXPROCS` 4 and 15 (M5; at

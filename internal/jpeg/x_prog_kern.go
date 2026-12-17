@@ -40,9 +40,9 @@ package jpeg
 // kill criterion, 3% geomean over the progressive bench set on M5, and
 // were dropped. D3a, which unrolled the search for the stop of
 // refineNonZeroes in three branch-free steps selected by the run length,
-// gained 2.64-2.82% over the nine files of that set at four code
-// placements (10 rotated rounds each, M5 Pro), against 10.8-11.1% for D3a
-// and D3b together. D3c, which deferred the corrections of a block to its
+// gained 2.2-2.9% over the nine files of that set at four code placements
+// (10 rotated rounds each, M5 Pro; 2.6-2.8% in an earlier run), against
+// 10.8-11.3% for D3a and D3b together; D3b alone gains 8.5-8.9%. D3c, which deferred the corrections of a block to its
 // end and took each symbol's correction bits with one shift, was +0.61%
 // on top of D3a and D3b, within the 5.04% spread of the code placements,
 // and made two of the three 150x103 inputs 14% and 16% slower.
