@@ -3,11 +3,12 @@ Copyright (c) 2026 Amangeldy Kadyl. MIT License (see LICENSE).
 The jpeg and internal/jpeg packages are derived from the Go standard
 library's image/jpeg (Go 1.27), and internal/imageutil and internal/dct
 contain code copied from it. So do files of the extended API that carry
-this project's MIT header: the x_*.go files of internal/jpeg that fork
-functions of its decoder and encoder (x_output.go, x_bands.go,
-x_prog_kern.go, and x_enc_strip_gen.go, which _tools/genstrip generates
-from the encoder), and internal/encref, which uses image/jpeg's bit
-writer and block coder. Source files carrying the
+this project's MIT header: the x_*.go files of internal/jpeg, which fork
+and adapt functions of its decoder and encoder (among them x_output.go,
+x_bands.go, x_prog_kern.go, x_decoder.go, x_enc.go, and
+x_enc_strip_gen.go, which _tools/genstrip generates from the encoder),
+and internal/encref, which uses image/jpeg's bit writer and block
+coder. Source files carrying the
 "Copyright ... The Go Authors" header, and that code in the others, are
 distributed under the following license:
 
