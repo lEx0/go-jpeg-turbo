@@ -77,6 +77,15 @@ func runGenStrip(t *testing.T, dir string) ([]byte, []byte, error) {
 // runs with -short too: it takes about a second, and a stale file is a
 // silent divergence otherwise.
 func TestGenStripFresh(t *testing.T) {
+	// go test caches a result with the files that the test process
+	// opened: reading genstrip's inputs here, and not only in the child
+	// process, makes a change to the tool or to a file of the codec that
+	// this build does not compile run the test again.
+	for _, f := range genStripInputs(t, ".") {
+		if _, err := os.ReadFile(f); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got, msg, err := runGenStrip(t, "internal/jpeg")
 	if err != nil {
 		t.Fatalf("go run ./_tools/genstrip: %v\n%s", err, msg)
