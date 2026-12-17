@@ -310,9 +310,14 @@ func XZeroThresholdsForTest() (restore func()) {
 // is returned, and every decode returns it until the next Reset or
 // ResetBytes: Decode might have stopped before it, but a decoder that
 // holds its whole input in memory cannot know where. Reset keeps the
-// limits and the memory of earlier decodes.
+// limits and the memory of earlier decodes. If readAll panics, x is left
+// with an empty input, as a zero XDecoder has.
 func (x *XDecoder) Reset(readAll func(buf []byte) ([]byte, error)) error {
 	s := &x.ext
+	// The current input goes first: readAll writes into s.own, which may
+	// hold it, and a panic would otherwise leave x decoding an input that
+	// is partly the old one and partly the new.
+	s.data, s.inErr = nil, nil
 	b, err := readAll(s.own[:0])
 	s.own = b
 	if err != nil {

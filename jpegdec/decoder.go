@@ -133,7 +133,9 @@ func NewDecoderBytes(data []byte, options *Options) (*Decoder, error) {
 // the earlier inputs that Reset read when it fits. It returns the error of
 // r, and every decode of d returns that error until the next Reset or
 // ResetBytes: a Decoder that holds its whole input cannot tell where
-// jpeg.Decode would have stopped reading.
+// jpeg.Decode would have stopped reading. If r panics, the panic goes on
+// to the caller and d is left with an empty input, as the zero Decoder
+// has.
 func (d *Decoder) Reset(r io.Reader) error {
 	d.init()
 	d.featOK = false

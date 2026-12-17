@@ -518,11 +518,24 @@ func (r *errAfter) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// panicAfter returns data, then panics.
+type panicAfter struct{ data []byte }
+
+func (r *panicAfter) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		panic("panicAfter")
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
 // TestInput checks the input of a Decoder: readers of every shape give
 // the results of bytes; an error of the reader is returned by NewDecoder
 // and Reset, and by every call after Reset until the next input, even
-// where jpeg.Decode would not have read it; the zero Decoder; Reset keeps
-// the options; and NewDecoderBytes never writes its input.
+// where jpeg.Decode would not have read it; the zero Decoder; a panic of
+// the reader in Reset; Reset keeps the options; and NewDecoderBytes never
+// writes its input.
 func TestInput(t *testing.T) {
 	data := readFile(t, "../testdata/video-001.progressive.jpeg")
 	want := oracle(data)
@@ -628,6 +641,28 @@ func TestInput(t *testing.T) {
 	}
 	if msg := diff(call(z3.Decode), want); msg != "" {
 		t.Errorf("zero Decoder after Reset: %s", msg)
+	}
+
+	// A reader that panics after it has returned bytes, which Reset reads
+	// into the memory that holds the current input: the Decoder is left
+	// with an empty input, not a mix of the two.
+	d, _ = jpegdec.NewDecoder(bytes.NewReader(data), nil)
+	func() {
+		defer func() { recover() }()
+		d.Reset(&panicAfter{data: bytes.Repeat([]byte{0xff}, 100)})
+		t.Error("Reset: the reader's panic did not reach the caller")
+	}()
+	if msg := diff(call(d.Decode), oracle(nil)); msg != "" {
+		t.Errorf("after a panic in Reset: %s", msg)
+	}
+	if _, err := d.GetFeatures(); !sameError(err, oracle(nil).err) {
+		t.Errorf("after a panic in Reset: GetFeatures error %v, want %v", err, oracle(nil).err)
+	}
+	if err := d.Reset(bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if msg := diff(call(d.Decode), want); msg != "" {
+		t.Errorf("Reset after a panic in Reset: %s", msg)
 	}
 
 	// GetFeatures follows the input.
