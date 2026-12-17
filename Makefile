@@ -141,14 +141,15 @@ levels:
 # through internal/leveltest, of jpegdec and jpegenc; internal/dct and
 # internal/ycc test every level the CPU reports in each leg, and the
 # drop-in facade's tests (jpeg/) run at the default level. On an amd64
-# machine the same commands run natively. -short by default (about 20 s
-# per level for internal/jpeg);
-# TESTFLAGS adds to it, e.g. make rosetta TESTFLAGS=-short=false for the
-# full sweeps (several times longer under the translation). -count=1
-# because the test cache does not know ROSETTA_ADVERTISE_AVX, which
-# Rosetta reads, not the tests: without it, the avx2 leg would reuse the
-# go leg's results of the packages that test every level the CPU reports
-# (internal/dct, internal/ycc), which saw no AVX. Rosetta's timings say
+# machine the same commands run natively. -short by default (on an M5
+# Pro, 48 to 53 s per leg for internal/jpeg and 12 to 16 s for jpegdec,
+# 210 s for the four legs); TESTFLAGS adds to it, e.g.
+# make rosetta TESTFLAGS=-short=false for the full sweeps (several times
+# longer under the translation). -count=1 because the test cache does
+# not know ROSETTA_ADVERTISE_AVX, which Rosetta reads, not the tests:
+# without it, the avx2 leg would reuse the go leg's results of the
+# packages that test every level the CPU reports (internal/dct,
+# internal/ycc), which saw no AVX. Rosetta's timings say
 # nothing about x86: this target is for correctness only.
 ROSETTAFLAGS ?= -short
 ROSETTAPKGS ?= ./internal/... ./jpeg/... ./jpegdec/... ./jpegenc/...

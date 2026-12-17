@@ -59,7 +59,12 @@ defaults:
 #   ports                     2.5 min
 #
 # Each timeout is about three times the slowest of these, because the
-# runners' CPUs differ from run to run. go test's own -timeout (10
+# runners' CPUs differ from run to run. These times predate the extended
+# API (jpegdec, jpegenc), which about doubled the tests' times on an M5
+# Pro: internal/jpeg took 97 s in full before it and 182 s after, and
+# 169 s with -race -short before and 305 s after, plus 101 s for jpegdec
+# (417 s and 164 s with -tags purego). The jobs have not been timed on
+# GitHub since, so their timeouts may leave less than three times. go test's own -timeout (10
 # minutes by default) is set below each job's, so that a hung test fails
 # with its goroutine dump instead of the job being cancelled.
 #
@@ -427,7 +432,9 @@ jobs:
         # the runners' C toolchain provides.
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    # Nearly all of the time is the internal/jpeg tests on one thread.
+    # Most of the time is the internal/jpeg tests, then jpegdec's (305 s
+    # and 101 s with -race -short on an M5 Pro, the purego step 417 s
+    # and 164 s).
     timeout-minutes: 40
     env:
       CGO_ENABLED: "1"
