@@ -237,10 +237,9 @@ func TestXDecoderSweep(t *testing.T) {
 // xSweep is the state that TestXDecoderSweep carries from input to input:
 // the destinations, which the results replace.
 type xSweep struct {
-	native        image.Image
-	nrgba         *image.NRGBA
-	inputs, ok    int
-	nativeHeaders string
+	native     image.Image
+	nrgba      *image.NRGBA
+	inputs, ok int
 }
 
 func (s *xSweep) check(t *testing.T, x *XDecoder, name string, data []byte) {
