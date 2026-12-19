@@ -49,6 +49,15 @@
 // file's. A decoder gives the same samples for both files inside the
 // image's bounds.
 //
+// The progressive code of this package (its scan coders, Huffman table
+// generator and scan markers) follows libjpeg-turbo's and is distributed
+// under the IJG License: every program that imports this package links
+// it, whether or not it sets Progressive, and the documentation of such
+// a program distributed as executable code only must state that "this
+// software is based in part on the work of the Independent JPEG Group".
+// The module's NOTICE file has the details. A program that imports only
+// package jpeg or package jpegdec links none of it.
+//
 // jpeg.Encode here is that of this module's package jpeg
 // (github.com/lEx0/go-jpeg-turbo/jpeg), whose encoder, with its SIMD
 // kernels, this package uses; a program that imports only package jpeg

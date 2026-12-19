@@ -545,7 +545,8 @@ libjpeg's default, each scan with an optimal Huffman table. The encode
 holds the whole image's coefficients (2.1 to 6.4 bytes per pixel, pooled;
 `Options.MaxMemory` bounds them), builds the file in memory and writes it
 with one `Write`, on the calling goroutine. Its coders follow
-libjpeg-turbo's and are under the IJG License ([NOTICE](NOTICE)).
+libjpeg-turbo's and are under the IJG License, whose terms apply to every
+program that imports `jpegenc` ([License](#license)).
 On the 960×1280 photo of `testdata`, against `jpeg.Encode` of the same
 image at the same quality (the sizes are exact; the times M5, medians of
 10 rotated rounds of `BenchmarkProgressive` in `jpegenc`, a warm `Encoder`
@@ -1209,9 +1210,19 @@ MIT, see [LICENSE](LICENSE). The decoder and the encoder front end are
 derived from the Go standard library's `image/jpeg` (Go 1.27, BSD-style
 license), and `internal/dct` and `internal/imageutil` contain code copied
 from it and from `image/internal/imageutil`; see [NOTICE](NOTICE).
+
+The progressive encoder of `jpegenc` follows libjpeg-turbo 3.2.0:
+`internal/jpeg`'s `x_enc_huffgen.go`, `x_enc_prog.go` and
+`x_enc_markers.go` (after `src/jchuff.c`, `jcphuff.c`, `jctrans.c`,
+`jcparam.c` and `jcmarker.c`) are based in part on the work of the
+Independent JPEG Group and are under the IJG License (see NOTICE and
+[README.ijg](README.ijg)). Every program that imports `jpegenc` links
+them, whether or not it sets `Progressive`, and the documentation of such
+a program distributed as executable code only must state that "this
+software is based in part on the work of the Independent JPEG Group".
+Programs that import only `jpeg` or `jpegdec` link none of that code.
 `internal/ljref`, a test reference that no package of the library
-imports, translates part of libjpeg-turbo 3.2.0 (`src/jchuff.c`) and is
-based in part on the work of the Independent JPEG Group (IJG License; see
-NOTICE and [README.ijg](README.ijg)). `internal/workers`,
+imports, translates part of libjpeg-turbo 3.2.0 (`src/jchuff.c`) under
+the same license. `internal/workers`,
 `internal/bufpool` and `internal/ctxio` are adapted from
 [go-webp](https://github.com/kolesa-team/go-webp) v2.1.0 (MIT).
