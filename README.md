@@ -539,8 +539,10 @@ release before then. The design, the contracts that tie them to package
 **Progressive encoding** (`jpegenc.Options.Progressive`) writes the
 coefficients of the sequential encode as libjpeg-turbo 3.2.0's
 `jpegtran -copy none -progressive` writes them: from SOF2 to EOI the bytes
-are jpegtran's, the segments before SOF2 the sequential file's, and a
-decoder gives the same samples inside the bounds. The scan script is
+are jpegtran's wherever jpegtran writes a file (it refuses sides above
+65500 pixels and stops on some adversarial images), the segments before
+SOF2 the sequential file's, and a decoder gives the same samples inside
+the bounds. The scan script is
 libjpeg's default, each scan with an optimal Huffman table. The encode
 holds the whole image's coefficients (2.1 to 6.4 bytes per pixel, pooled;
 `Options.MaxMemory` bounds them), builds the file in memory and writes it
@@ -1117,10 +1119,12 @@ libjpeg-turbo 3.2.0. It needs both `cjpeg` and `jpegtran` in `PATH`, and it
 deletes `testdata/corpus` before it starts (`git checkout testdata/corpus`
 restores it).
 
-**The progressive oracle.** For the 484 cases of `internal/encoracle`,
+**The progressive oracle.** For the 717 cases of `internal/encoracle`,
 [`testdata/jpegenc/golden.txt`](testdata/jpegenc/golden.txt) pins the
 SHA-256 and length of the bytes from SOF2 to EOI that libjpeg-turbo 3.2's
-`jpegtran -copy none -progressive` writes for `jpeg.Encode`'s file, which
+`jpegtran -copy none -progressive` writes for the sequential file
+(`jpeg.Encode`'s, or for 4:4:4, 4:2:2, 4:4:0, gray from colour and 4:2:0
+from gray `jpegenc`'s, checked against the reference encoder), which
 `jpegenc` with `Progressive` writes too
 ([docs/extended-api.md](docs/extended-api.md)).
 `go run ./_tools/progoracle -jpegtran /path/to/jpegtran` regenerates it,
