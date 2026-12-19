@@ -99,13 +99,17 @@ bench-compare:
 # same for the serial kernel of the extended decoder. The other targets
 # of the extended API: FuzzXBands (the final pass in bands against the
 # core pass), FuzzEncoder (the extended encoder against jpeg.Encode and a
-# reference encoder), FuzzStoreReplay (the coefficient store of the
+# reference encoder; then the coefficient store and the progressive
+# encode of the same input, with a MaxMemory, against the sequential
+# encode and both decoders), FuzzStoreReplay (the coefficient store of the
 # progressive encoder against the sequential encode), FuzzHuffGen (the
 # progressive encoder's Huffman table generator against internal/ljref's
 # port of libjpeg-turbo's), FuzzProgScript (the progressive coders on
 # filled and crafted stores with random scan scripts, against both
 # decoders and internal/ljref), and the public API's, jpegdec:FuzzDecoder
-# (against jpeg.Decode) and jpegenc:FuzzEncoder (against jpeg.Encode).
+# (against jpeg.Decode) and jpegenc:FuzzEncoder (against jpeg.Encode and
+# the reference encoder, and with Progressive and MaxMemory against the
+# same encode without them and both decoders).
 FUZZ ?= FuzzCompatDecode FuzzDecCompatFast FuzzCompatEncode FuzzLevelKernels FuzzDecProgGen \
 	FuzzXProgGen FuzzXBands FuzzEncoder FuzzStoreReplay FuzzHuffGen FuzzProgScript \
 	jpegdec:FuzzDecoder jpegenc:FuzzEncoder

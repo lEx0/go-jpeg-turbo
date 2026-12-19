@@ -531,9 +531,43 @@ release before then. The design, the contracts that tie them to package
   the one `image/jpeg`'s writer would write with those sampling factors,
   checked against a reference encoder); `EncodeContext` stops when its
   context is done, and an `Encoder` keeps an image and its options for
-  repeated encodes, also appended to a byte slice (`Append`). Progressive
-  encoding, optimized Huffman tables, restart intervals and metadata are
-  planned and not there yet; `UseThreads` has no effect yet.
+  repeated encodes, also appended to a byte slice (`Append`).
+  `Options.Progressive` writes progressive files (below). Optimized Huffman
+  tables for sequential files, restart intervals and metadata are planned
+  and not there yet; `UseThreads` has no effect yet.
+
+**Progressive encoding** (`jpegenc.Options.Progressive`) writes the
+coefficients of the sequential encode as libjpeg-turbo 3.2.0's
+`jpegtran -copy none -progressive` writes them: from SOF2 to EOI the bytes
+are jpegtran's, the segments before SOF2 the sequential file's, and a
+decoder gives the same samples inside the bounds. The scan script is
+libjpeg's default, each scan with an optimal Huffman table. The encode
+holds the whole image's coefficients (2.1 to 6.4 bytes per pixel, pooled;
+`Options.MaxMemory` bounds them), builds the file in memory and writes it
+with one `Write`, on the calling goroutine. Its coders follow
+libjpeg-turbo's and are under the IJG License ([NOTICE](NOTICE)).
+On the 960×1280 photo of `testdata`, against `jpeg.Encode` of the same
+image at the same quality (the sizes are exact; the times M5, medians of
+10 rotated rounds of `BenchmarkProgressive` in `jpegenc`, a warm `Encoder`
+writing to `io.Discard`, over four code placements):
+
+| 960×1280 | q50 | q75 | q90 | q100 |
+|---|---|---|---|---|
+| RGBA (4:2:0) | 114,884 B (−4.3%) | 176,084 B (−3.2%) | 313,040 B (−5.7%) | 635,807 B (−16.2%) |
+| Gray | 105,296 B (−3.8%) | 161,048 B (−3.3%) | 282,755 B (−6.0%) | 512,450 B (−18.6%) |
+
+| Encode (M5) | `jpeg.Encode` | Progressive | Ratio |
+|---|---|---|---|
+| RGBA q75 | 1.45–1.48 ms | 7.52–7.75 ms | 5.1–5.3x |
+| RGBA q90 | 1.85 ms | 11.5–11.8 ms | 6.2–6.4x |
+| 4:2:0 `*image.YCbCr` q75 | 1.19–1.23 ms | 7.36–7.43 ms | 6.0–6.2x |
+| Gray q75 | 0.91–0.92 ms | 6.70–6.73 ms | 7.3–7.4x |
+| RGBA q75, the 12 MP photo of `benchmarks` | 14.3–14.4 ms | 62.9–63.5 ms | 4.4x |
+
+Smaller is not guaranteed: against `jpegtran -optimize` of the same
+sequential file (optimal tables, no progression; its 18-byte JFIF segment
+left out), the progressive file is 8.9% larger at q1 for this photo and
+24% larger at q75 for its 150×103 top-left corner (RGBA, 4:2:0).
 
 What is faster so far, measured on the Apple M5 Pro (marked M5: benchstat
 of 10 rotated rounds, with builds that differ only in the placement of the
@@ -1034,8 +1068,11 @@ The tests check:
   from 1 to all) whose test-only counters show which stages ran; a context
   cancelled at each of its checks; the limits. `jpegenc` with zero options
   against `jpeg.Encode`'s bytes, and with each subsampling against the
-  reference encoder of `internal/encref`. The forked progressive scan loop
-  against the code it forks, scan by scan.
+  reference encoder of `internal/encref`; with `Progressive`, against the
+  progressive oracle (below), the file without `Progressive` (the segments
+  before SOF2, and the same samples from both decoders), with one `Write`
+  and none at any context check. The forked progressive scan loop against
+  the code it forks, scan by scan.
 - **The kernels** of `internal/dct` and `internal/ycc` at every level (see
   [Assembly](#assembly-and-the-purego-tag)), the benchmark workloads
   (`TestSameAsStd` in `benchmarks/turbo`), and `image/jpeg`'s own tests,
@@ -1057,7 +1094,10 @@ encoder's Huffman tables against `internal/ljref`'s port of
 libjpeg-turbo's generator), `FuzzProgScript` (the progressive encoder's
 coders on filled and crafted stores with random scan scripts, against both
 decoders and `internal/ljref`), `jpegdec`'s `FuzzDecoder` (against
-`jpeg.Decode`) and `jpegenc`'s `FuzzEncoder` (against `jpeg.Encode`).
+`jpeg.Decode`) and `jpegenc`'s `FuzzEncoder` (against `jpeg.Encode` and
+the reference encoder, and with `Progressive` and `MaxMemory` against the
+same encode without them and both decoders; the extended encoder's
+`FuzzEncoder` checks its coefficient store and progressive encode too).
 `make fuzz FUZZ=FuzzCompatDecode FUZZTIME=10m` runs one of them longer
 (`FUZZ=jpegdec:FuzzDecoder` names one outside `internal/jpeg`), and
 `JPEG_TURBO_LEVEL` selects the kernels. `FuzzEncStrict`, `FuzzEncLayout`
@@ -1080,16 +1120,18 @@ restores it).
 [`testdata/jpegenc/golden.txt`](testdata/jpegenc/golden.txt) pins the
 SHA-256 and length of the bytes from SOF2 to EOI that libjpeg-turbo 3.2's
 `jpegtran -copy none -progressive` writes for `jpeg.Encode`'s file, which
-the progressive encoder of `internal/jpeg` (not yet in `jpegenc`) writes
-too ([docs/extended-api.md](docs/extended-api.md)).
+`jpegenc` with `Progressive` writes too
+([docs/extended-api.md](docs/extended-api.md)).
 `go run ./_tools/progoracle -jpegtran /path/to/jpegtran` regenerates it,
 and the debug files and `tables.txt` beside it, byte for byte; it refuses
 any other libjpeg-turbo release. CI never runs `jpegtran`: set
 `JPEGTURBO_JPEGTRAN=/path/to/jpegtran` to run the live tests of
-`internal/encoracle`, `internal/ljref` and `internal/jpeg` as well (they
-skip with any other release than 3.2.x); those of `internal/jpeg` hold the
-progressive encoder against `jpegtran -progressive` on about 1700 more
-images and against `jpegtran -scans` with random scan scripts.
+`internal/encoracle`, `internal/ljref`, `internal/jpeg` and `jpegenc` as
+well (they skip with any other release than 3.2.x); those of
+`internal/jpeg` hold the progressive encoder against
+`jpegtran -progressive` on about 1700 more images and against
+`jpegtran -scans` with random scan scripts, and `jpegenc`'s every source
+type and subsampling through every entry point.
 
 ### CI
 
