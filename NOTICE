@@ -67,6 +67,58 @@ carries:
    For conditions of distribution and use, see the accompanying README.ijg
    file.
 
+internal/jpeg/x_enc_prog.go and internal/jpeg/x_enc_markers.go write what
+libjpeg-turbo 3.2.0 writes for jpegtran -progressive: the scan script of
+jpeg_simple_progression (src/jcparam.c), the progressive Huffman coders
+(src/jcphuff.c), the dummy blocks of the interleaved scans (src/jctrans.c)
+and the marker segments of the scans (src/jcmarker.c), reimplemented in Go;
+the header of x_enc_prog.go lists the changes from the C code. The
+original files carry:
+
+   jcphuff.c
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1995-1997, Thomas G. Lane.
+   Lossless JPEG Modifications:
+   Copyright (C) 1999, Ken Murchison.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2011, 2015, 2018, 2021-2022, 2024-2025, D. R. Commander.
+   Copyright (C) 2016, 2018, 2022, Matthieu Darbois.
+   Copyright (C) 2020, Arm Limited.
+   Copyright (C) 2021, Alex Richardson.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+   jctrans.c
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1995-1998, Thomas G. Lane.
+   Modified 2000-2009 by Guido Vollbeding.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2020, 2022, D. R. Commander.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+   jcparam.c
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1991-1998, Thomas G. Lane.
+   Modified 2003-2008 by Guido Vollbeding.
+   Lossless JPEG Modifications:
+   Copyright (C) 1999, Ken Murchison.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2009-2011, 2018, 2023-2024, D. R. Commander.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+   jcmarker.c
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1991-1998, Thomas G. Lane.
+   Modified 2003-2010 by Guido Vollbeding.
+   Lossless JPEG Modifications:
+   Copyright (C) 1999, Ken Murchison.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2010, 2022, D. R. Commander.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
 This software is based in part on the work of the Independent JPEG Group.
 
 That code is distributed under the IJG License, which libjpeg-turbo applies
