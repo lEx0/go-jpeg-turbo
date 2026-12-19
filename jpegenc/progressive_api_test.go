@@ -36,6 +36,7 @@ import (
 	"io"
 	"math"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -354,6 +355,23 @@ func TestMaxMemory(t *testing.T) {
 	if n := after.TotalAlloc - before.TotalAlloc; n > 10*1024 {
 		t.Errorf("60000x60000: %d bytes allocated by 10 encodes that fail MaxMemory", n)
 	}
+	// On 32-bit platforms the store is larger than the largest int: with
+	// no limit, or one at its size or above, the encode fails with
+	// jpeg.Encode's error before the image is read (MaxMemory's error
+	// comes first, above). NewEncoder accepts the image.
+	if strconv.IntSize == 32 {
+		size := storeSize(huge, jpegenc.Subsampling444)
+		for _, limit := range []int64{0, size, math.MaxInt64} {
+			o := &jpegenc.Options{Subsampling: jpegenc.Subsampling444, Progressive: true, MaxMemory: limit}
+			if _, err := jpegenc.NewEncoder(huge, o); err != nil {
+				t.Errorf("60000x60000 on 32 bits, MaxMemory %d: NewEncoder: %v", limit, err)
+			}
+			w.calls = 0
+			if err := jpegenc.Encode(&w, huge, o); err == nil || err.Error() != "jpeg: image is too large to encode" || w.calls != 0 {
+				t.Errorf("60000x60000 on 32 bits, MaxMemory %d: %v, %d Writes", limit, err, w.calls)
+			}
+		}
+	}
 
 	for _, n := range []int64{-1, math.MinInt64} {
 		o := &jpegenc.Options{Progressive: true, MaxMemory: n}
@@ -363,6 +381,82 @@ func TestMaxMemory(t *testing.T) {
 		}
 		if err := jpegenc.Encode(io.Discard, ims[0], &jpegenc.Options{MaxMemory: n}); !errors.Is(err, jpegenc.ErrOptions) {
 			t.Errorf("MaxMemory %d without Progressive: Encode: %v", n, err)
+		}
+	}
+}
+
+// countImage is an image of one colour that only has At, which counts its
+// calls and panics after limit of them.
+type countImage struct {
+	r        image.Rectangle
+	n, limit int
+}
+
+func (m *countImage) ColorModel() color.Model { return color.RGBAModel }
+func (m *countImage) Bounds() image.Rectangle { return m.r }
+func (m *countImage) At(x, y int) color.Color {
+	if m.n++; m.n > m.limit {
+		panic("countImage: too many reads")
+	}
+	return color.RGBA{90, 160, 30, 255}
+}
+
+// TestProgressiveIntLimits checks the encodes with Progressive whose
+// encode without Progressive runs image/jpeg's loops past the largest int,
+// which do not end in practice (here they end with the image's panic):
+// they fail with jpeg.Encode's error "image is too large to encode",
+// without a Write and with Append returning dst; before reading a pixel
+// where the width or height overflows an int. The other layouts give
+// that error with or without Progressive where the width or height
+// overflows.
+// internal/jpeg's TestStoreOverflow covers every layout and image type
+// against the encode without Progressive.
+func TestProgressiveIntLimits(t *testing.T) {
+	const tooLarge = "jpeg: image is too large to encode"
+	for _, c := range []struct {
+		name  string
+		r     image.Rectangle
+		subs  []jpegenc.Subsampling
+		reads bool
+	}{
+		// image/jpeg's x += 16 and y += 16 pass the largest int; it runs
+		// these loops for jpeg.Encode's 4:2:0 only.
+		{"x near the largest int", image.Rect(math.MaxInt-3, 0, math.MaxInt, 2), []jpegenc.Subsampling{jpegenc.SubsamplingAuto, jpegenc.Subsampling420, jpegenc.SubsamplingSource}, true},
+		{"y near the largest int", image.Rect(0, math.MaxInt-10, 8, math.MaxInt), []jpegenc.Subsampling{jpegenc.SubsamplingAuto, jpegenc.Subsampling420}, true},
+		// Dx and Dy overflow: never read, in every layout.
+		{"Dx overflows", image.Rect(math.MinInt, 0, 100, 1), subsamplings, false},
+		{"Dx and Dy overflow", image.Rect(math.MinInt, math.MinInt, math.MaxInt, math.MaxInt), subsamplings, false},
+	} {
+		for _, sub := range c.subs {
+			o := &jpegenc.Options{Subsampling: sub, Progressive: true}
+			m := &countImage{r: c.r, limit: 1 << 16}
+			var w countWriter
+			err := jpegenc.Encode(&w, m, o)
+			if err == nil || err.Error() != tooLarge || w.calls != 0 || (m.n > 0) != c.reads {
+				t.Errorf("%s %s: %v, %d Writes, %d reads; want %s", c.name, subName(sub), err, w.calls, m.n, tooLarge)
+			}
+			e, err := jpegenc.NewEncoder(m, o)
+			if err != nil {
+				t.Fatalf("%s %s: NewEncoder: %v", c.name, subName(sub), err)
+			}
+			dst := []byte("abc")
+			if out, err := e.Append(dst); err == nil || err.Error() != tooLarge || len(out) != 3 || &out[0] != &dst[0] {
+				t.Errorf("%s %s: Append: %v, %q", c.name, subName(sub), err, out)
+			}
+			// Without Progressive jpeg.Encode's 4:2:0 reads on, until the
+			// image panics; the other layouts, which do not run
+			// image/jpeg's loops, fail as Progressive does.
+			seq := entries[0].run(&countImage{r: c.r, limit: 1 << 16}, &jpegenc.Options{Subsampling: sub})
+			switch sub {
+			case jpegenc.SubsamplingAuto, jpegenc.Subsampling420, jpegenc.SubsamplingSource:
+				if seq.panic != "countImage: too many reads" {
+					t.Errorf("%s %s without Progressive: %v, panic %v; want the image's panic", c.name, subName(sub), seq.err, seq.panic)
+				}
+			default:
+				if seq.err == nil || seq.err.Error() != tooLarge || seq.panic != nil {
+					t.Errorf("%s %s without Progressive: %v, panic %v; want %s", c.name, subName(sub), seq.err, seq.panic, tooLarge)
+				}
+			}
 		}
 	}
 }

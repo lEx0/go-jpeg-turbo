@@ -26,9 +26,10 @@
 // stop when a context is done, appending to a byte slice, and an Encoder
 // value that keeps an image and its options for repeated encodes.
 //
-// With Subsampling at SubsamplingAuto (or a subsampling that resolves to
-// jpeg.Encode's choice for the image) the bytes, the errors and the panics
-// are those of jpeg.Encode at the same quality, which are image/jpeg's
+// Without Progressive, with Subsampling at SubsamplingAuto (or a
+// subsampling that resolves to jpeg.Encode's choice for the image) the
+// bytes, the errors and the panics are those of jpeg.Encode at the same
+// quality, which are image/jpeg's
 // (but where the module's README says otherwise: when the writer and the
 // image would both panic, the image's panic may come first), except that
 // a nil image is an error and not a panic.
@@ -43,9 +44,10 @@
 // scan) of the same quantized coefficients: from its SOF2 marker to its
 // end, the file is byte for byte what libjpeg-turbo 3.2.0's
 // jpegtran -copy none -progressive makes of the file that the same
-// options without Progressive write, and the segments before the SOF2
-// marker are that file's. A decoder gives the same samples for both files
-// inside the image's bounds.
+// options without Progressive write, wherever jpegtran makes a file (see
+// Options.Progressive), and the segments before the SOF2 marker are that
+// file's. A decoder gives the same samples for both files inside the
+// image's bounds.
 //
 // jpeg.Encode here is that of this module's package jpeg
 // (github.com/lEx0/go-jpeg-turbo/jpeg), whose encoder, with its SIMD
@@ -128,17 +130,38 @@ type Options struct {
 	// standard tables cannot code progressive EOB runs). The quantized
 	// coefficients are those of the encode without Progressive, so a
 	// decoder gives the same samples everywhere inside the bounds (MCU
-	// padding outside them may differ). From the SOF2 marker to EOI the
-	// bytes equal what libjpeg-turbo 3.2.0's
-	// jpegtran -copy none -progressive writes for that encode, and the
-	// segments before the SOF2 marker are that encode's. The whole image's
-	// coefficients are held while encoding (about 2.1 bytes per pixel for
-	// gray, 3.2 for 4:2:0, 4.3 for 4:2:2 and 4:4:0, 6.4 for 4:4:4; pooled;
-	// see MaxMemory), and the file is written with one Write once
-	// complete. An image with empty bounds is written as without
-	// Progressive (a progressive stream would need empty Huffman tables,
-	// which decoders reject). Progressive files are larger than optimised
-	// sequential ones at very low quality and for very small images.
+	// padding outside them may differ). The segments before the SOF2
+	// marker are that encode's, and from the SOF2 marker to EOI the bytes
+	// equal what libjpeg-turbo 3.2.0's jpegtran -copy none -progressive
+	// writes for that encode wherever jpegtran writes a file. jpegtran
+	// refuses images wider or higher than 65500 pixels (libjpeg's
+	// JPEG_MAX_DIMENSION), which this encoder codes by the same rules, and
+	// stops on some adversarial images whose scans count tens of millions
+	// of symbols for one Huffman table, where this encoder still writes a
+	// valid table. The whole image's coefficients are held while encoding
+	// (about 2.1 bytes per pixel for gray, 3.2 for 4:2:0, 4.3 for 4:2:2
+	// and 4:4:0, 6.4 for 4:4:4; pooled; see MaxMemory), and the file is
+	// written with one Write once complete. An image with empty bounds is
+	// written as without Progressive (a progressive stream would need
+	// empty Huffman tables, which decoders reject). Progressive files are
+	// larger than optimised sequential ones at very low quality and for
+	// very small images.
+	//
+	// The image is read as without Progressive, in the same order, with
+	// the same panics, and the errors are the same, but for three cases.
+	// A store larger than MaxMemory fails (ErrMemoryLimit). On 32-bit
+	// platforms a store larger than the largest int cannot be held: unless
+	// MaxMemory fails it first, the encode fails with jpeg.Encode's error
+	// "image is too large to encode" before the image is read (4:4:4 from
+	// about 18,350 pixels square, 4:2:0 from about 26,000), which
+	// NewEncoder does not check. And where the encode without Progressive
+	// runs image/jpeg's loops over the image's coordinates past the
+	// largest int (possible only for bounds whose width or height
+	// overflows an int or that end within 16 of the largest int; such an
+	// encode does not end in practice unless the image panics), the
+	// progressive encode fails with that error: before reading the image
+	// if the width or height overflows, else where those loops first leave
+	// the grid of the image's blocks.
 	Progressive bool
 
 	// MaxMemory bounds the coefficient store of a progressive encode, in
@@ -149,9 +172,10 @@ type Options struct {
 	// than MaxMemory fails the encode with an error that matches
 	// ErrMemoryLimit (errors.Is) and gives the store's size, before the
 	// store is allocated, the image read or anything written; a size equal
-	// to MaxMemory passes. Encodes without Progressive hold a strip of
-	// rows of the image at a time, not its coefficients, and ignore
-	// MaxMemory.
+	// to MaxMemory passes, as does any size when MaxMemory is 0 (on 32-bit
+	// platforms, any size up to the largest int; see Progressive). Encodes
+	// without Progressive hold a strip of rows of the image at a time, not
+	// their coefficients, and ignore MaxMemory.
 	MaxMemory int64
 }
 
