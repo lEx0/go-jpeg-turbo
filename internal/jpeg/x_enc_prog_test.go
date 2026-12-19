@@ -718,6 +718,15 @@ func TestProgMaxMemory(t *testing.T) {
 		if !errors.As(err, &me) || me.Size != size || me.Max != size-1 || string(out) != "d" || alloc.gets != 0 || m.n != 0 {
 			t.Errorf("%v: limit %d: %v, %q, %d gets, %d reads", sub, size-1, err, out, alloc.gets, m.n)
 		}
+		// xProgEncode, which XAppendProgressive calls once the limit has
+		// passed, refuses the store too.
+		q, _, core, _, _ := xEncPrepare(context.Background(), m, o)
+		x := xGetProg()
+		out, err = xProgEncode(x, nil, []byte("d"), m, q, l, core, size-1, &alloc)
+		xPutProg(x)
+		if !errors.As(err, &me) || me.Size != size || string(out) != "d" || alloc.gets != 0 || m.n != 0 {
+			t.Errorf("%v: xProgEncode with limit %d: %v, %q, %d gets, %d reads", sub, size-1, err, out, alloc.gets, m.n)
+		}
 		out, err = XAppendProgressive(context.Background(), nil, m, o, &XProgOptions{MaxMemory: size, Store: &alloc})
 		if err != nil || alloc.gets != 1 || alloc.puts != 1 || alloc.blocks*xStoreBlockBytes != int(size) {
 			t.Errorf("%v: limit %d: %v, %d gets, %d puts", sub, size, err, alloc.gets, alloc.puts)
