@@ -20,9 +20,14 @@
 // CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 // The table generator below computes what jpeg_gen_optimal_table of
-// libjpeg-turbo 3.2.0 (src/jchuff.c, lines 930-1091 at tag 3.2.0) computes,
-// with another algorithm for the merge (see xHuffTable.gen). That file
-// carries:
+// libjpeg-turbo 3.2.0 (src/jchuff.c, lines 930-1091 at tag 3.2.0) computes.
+// Changes from the C code: the merge loop is another algorithm with the
+// same result (see xHuffTable.gen); where the C code's merge ends with more
+// than one tree, the counts are halved and the merge runs again (§6.3 of
+// docs/extended-api.md); codes longer than MAX_CLEN are shortened instead
+// of failing; the code-length counters are int32, not UINT8; negative
+// counts count as 0; and the codes of the symbols are derived too. That
+// file carries:
 //
 //	This file was part of the Independent JPEG Group's software:
 //	Copyright (C) 1991-1997, Thomas G. Lane.
@@ -116,8 +121,8 @@ func (t *xHuffTable) encEntries(dst []uint64) {
 // gen builds the optimal table for the counts freq[s] of the symbols s <
 // len(freq) ≤ 256, as libjpeg-turbo 3.2.0's jpeg_gen_optimal_table does:
 // every symbol with a positive count gets a code of at most 16 bits, the
-// others none, and no code is all ones. Counts must not be negative
-// (negative counts are taken as 0).
+// others none, and no code is all ones. A negative count is taken as 0
+// (statistics never make one).
 //
 // Wherever the C function makes a table that libjpeg can code with, gen
 // makes the same: the C code's merge loop never merges a tree whose count
@@ -138,9 +143,9 @@ func (t *xHuffTable) encEntries(dst []uint64) {
 // second queue, in the order they are made (the two-queue Huffman
 // construction, O(n log n)). It merges the same trees in the same order:
 // both pick the two smallest by count, then larger index first, where a
-// merged tree keeps the index of the smaller of the two trees it joins
-// (c1 in the C code), and the queue of merged trees is in that order
-// (see xHuffMerge). The code lengths are the depths of the leaves in the
+// merged tree keeps the index of the first of the two trees it joins in
+// that order (c1 in the C code), and the queue of merged trees is in that
+// order (see xHuffMerge). The code lengths are the depths of the leaves in the
 // final tree, which is what the C code's codesize counts. The input is
 // read once, without a branch on the counts, so that the cost of the
 // 256-entry histograms of AC tables, mostly zeros, stays low.
@@ -223,8 +228,10 @@ func (t *xHuffTable) gen(freq []int64) {
 	// HUFFVAL in the order of the lengths before the adjustment, then of
 	// the symbols (Annex K.2 sorts before it adjusts). The pseudo-symbol
 	// takes no place: its length is the longest, so it would come last.
+	// codes sets only the entries of the symbols coded now: clear those
+	// of the previous table first.
 	for _, s := range t.vals[:t.n] {
-		t.lut[s] = 0 // the codes of the previous table, for codes
+		t.lut[s] = 0
 	}
 	for _, s := range syms[:n] {
 		d := depth[s]
@@ -255,8 +262,8 @@ func (t *xHuffTable) codes() {
 // hold its index inverted, so that of two trees of the same count the one
 // with the larger index sorts first. A leaf's index is its symbol (256 for
 // the pseudo-symbol), which also names it for xHuffMerge's depths; a
-// merged tree's index is that of the smaller of the two trees it joins
-// (c1 in the C code). Two live trees never share an index, so keys are
+// merged tree's index is that of the one of the two trees it joins whose
+// key is smaller (c1 in the C code). Two live trees never share an index, so keys are
 // distinct. Counts of up to 2·xHuffSentinel fit.
 const xHuffIdxBits = 9
 

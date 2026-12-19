@@ -50,8 +50,9 @@ internal/ljref/gen.go is a Go translation of jpeg_gen_optimal_table and of
 the table checks of jpeg_make_c_derived_tbl from libjpeg-turbo 3.2.0
 (src/jchuff.c); its header lists the changes from the C code.
 internal/jpeg/x_enc_huffgen.go computes what jpeg_gen_optimal_table
-computes, with another algorithm for the merge and the Annex K.2 procedure
-of the C code. The original file carries:
+computes, with the C code's Annex K.2 procedure but another algorithm for
+the merge; its header lists the changes from the C code. The original file
+carries:
 
    This file was part of the Independent JPEG Group's software:
    Copyright (C) 1991-1997, Thomas G. Lane.
