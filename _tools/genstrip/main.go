@@ -21,17 +21,25 @@
 
 // Command genstrip generates internal/jpeg/x_enc_strip_gen.go, the strip
 // pipeline of the drop-in encoder with its quantized blocks passed to a
-// sink (docs/extended-api.md §6.3), from encode_strip.go and encode_std.go.
+// sink (docs/extended-api.md §6.3), from encode_strip.go and encode_std.go,
+// and the copy of the extended encoder's own strips (x_enc_strip.go) that
+// fills the coefficient store of the progressive encoder.
 //
-// It copies every method of *encoder in those files that codes blocks: the
-// ones that call e.encCode(), and the ones that call a copied method
-// (encScan, encColor, encGray, encScanStd, encStdCode today). A copy
-// differs from its method in these ways only:
+// It copies every method of *encoder in encode_strip.go and encode_std.go
+// that codes blocks: the ones that call e.encCode(), and the ones that
+// call a copied method (encScan, encColor, encGray, encScanStd, encStdCode
+// today). Each method has two copies, which differ from it in these ways
+// only:
 //
-//   - the method m becomes the function xM(e *encoder, s xEncSink, ...),
-//     whose doc comment is m's, renamed;
+//   - the method m becomes the function xM(e *encoder, s xEncSink, ...)
+//     in the sink copy, and xStoreM(e *encoder, s *xStoreSink, ...) in the
+//     store copy, without m's prefix "enc" (encColor: xEncColor and
+//     xStoreColor), whose doc comment is m's, renamed;
 //   - e.encCode() becomes s.blocks(e), and a call of a copied method calls
-//     its copy;
+//     its copy of the same kind;
+//   - in the store copy, e.encQuant(src, stride, comp) becomes
+//     s.quant(e, src, stride, comp), which quantizes the block straight
+//     into its place in the store instead of into e's batch;
 //   - the statements "if cap(e.out)-len(e.out) < encOutReserve {
 //     e.drain(false) }", which make room in the output for the next
 //     blocks, are deleted: a sink that writes output makes its own room;
@@ -40,9 +48,16 @@
 //     loops, and the coordinate loops of encScanStd, which run without end
 //     where image/jpeg's do.
 //
+// The functions of x_enc_strip.go that take a sink (a parameter s of type
+// xEncSink: xEncStrips today) have a store copy too, xStoreM for xEncM,
+// with *xStoreSink for the sink's type and the same rewrite of
+// e.encQuant; the calls of the other copied functions call their store
+// copies.
+//
 // Everything they call (the colour conversion, the chroma downsampling,
-// encQuant and with it dct.FDCTQuant, the pixel readers) is called, not
-// copied, so the blocks that reach the sink are the ones jpeg.Encode codes.
+// encQuant or, in the store copies, the same dct.FDCTQuant, the pixel
+// readers) is called, not copied, so the blocks that reach the sink are
+// the ones that jpeg.Encode, or the sequential extended encoder, codes.
 // genstrip fails if a copied function still touches the output (e.out,
 // drain, write, flush, encCode, ...) after the rewrite, directly or through
 // a method of *encoder or a function of the package that it calls (in any
@@ -87,6 +102,26 @@ var sources = []string{"encode_strip.go", "encode_std.go"}
 
 // genFile is the name of the generated file.
 const genFile = "x_enc_strip_gen.go"
+
+// extSources are the files of the extended encoder whose functions that
+// take a sink get a store copy.
+var extSources = []string{"x_enc_strip.go"}
+
+// A variant is one of the two copies of each method.
+type variant struct {
+	// name returns the name of the copy of the method m.
+	name func(m string) string
+	// sink is the type of the parameter s.
+	sink string
+	// quant reports whether e.encQuant(args) becomes s.quant(e, args).
+	quant bool
+}
+
+// variants are the sink copies, then the store copies.
+var variants = []variant{
+	{copyName, "xEncSink", false},
+	{storeName, "*xStoreSink", true},
+}
 
 // polls names, per method, the variables of the loops whose iterations
 // start with a poll of the sink. The strip loops poll once per 16 (8 for
@@ -214,31 +249,81 @@ func generate(dir string) ([]byte, error) {
 		}
 	}
 
+	// The functions of the extended sources that take a sink.
+	var exts []*extFunc
+	extNames := map[string]string{} // the store copy of each
+	for _, name := range extSources {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, name, b, parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+		s := &source{name: name, src: b, fset: fset, file: f}
+		srcs = append(srcs, s)
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Recv != nil || fd.Body == nil {
+				continue
+			}
+			if p := sinkParam(fd); p != nil {
+				exts = append(exts, &extFunc{s: s, decl: fd, sink: p})
+				extNames[fd.Name.Name] = extStoreName(fd.Name.Name)
+			}
+		}
+	}
+
 	var funcs bytes.Buffer
 	imports := map[string]bool{}
-	for _, m := range methods {
-		if !copied[m.decl.Name.Name] {
-			continue
+	for _, v := range variants {
+		for _, m := range methods {
+			if !copied[m.decl.Name.Name] {
+				continue
+			}
+			text, err := rewrite(m, copied, v)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s: %v", m.s.name, m.decl.Name.Name, err)
+			}
+			funcs.WriteString("\n")
+			funcs.Write(text)
+			funcs.WriteString("\n")
+			for _, p := range usedImports(m.s, m.decl) {
+				imports[p] = true
+			}
 		}
-		text, err := rewrite(m, copied)
+	}
+	for _, f := range exts {
+		text, err := rewriteExt(f, copied, extNames)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %s: %v", m.s.name, m.decl.Name.Name, err)
+			return nil, fmt.Errorf("%s: %s: %v", f.s.name, f.decl.Name.Name, err)
 		}
 		funcs.WriteString("\n")
 		funcs.Write(text)
 		funcs.WriteString("\n")
-		for _, p := range usedImports(m) {
+		for _, p := range usedImports(f.s, f.decl) {
 			imports[p] = true
 		}
 	}
 
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "// Code generated by _tools/genstrip from %s; DO NOT EDIT.\n\n", strings.Join(sources, " and "))
+	names := make([]string, 0, len(srcs))
+	for _, s := range srcs {
+		names = append(names, s.name)
+	}
+	fmt.Fprintf(&out, "// Code generated by _tools/genstrip from %s; DO NOT EDIT.\n\n", joinNames(names))
+	var lics []string
 	for _, s := range srcs {
 		lic := license(s)
 		if lic == "" {
 			return nil, fmt.Errorf("%s: no license comment before the package clause", s.name)
 		}
+		if slices.Contains(lics, lic) {
+			continue // the same license as an earlier source
+		}
+		lics = append(lics, lic)
 		out.WriteString(lic)
 		out.WriteString("\n")
 	}
@@ -265,7 +350,7 @@ func generate(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := check(src, copied, users); err != nil {
+	if err := check(src, len(variants)*len(copied)+len(exts), users); err != nil {
 		return nil, err
 	}
 	return src, nil
@@ -275,22 +360,32 @@ func generate(dir string) ([]byte, error) {
 const intro = `// The strip pipeline of the drop-in encoder with its quantized blocks
 // passed to a sink, for the extended encoder (docs/extended-api.md §6.3,
 // x_enc.go): every method of encode_strip.go and encode_std.go that codes
-// blocks, copied by _tools/genstrip with these changes only:
+// blocks, copied twice by _tools/genstrip with these changes only:
 //
-//   - the method m of *encoder is the function xM(e *encoder, s xEncSink, ...);
+//   - the method m of *encoder is the function xM(e *encoder, s xEncSink,
+//     ...), and in the store copy xStoreM(e *encoder, s *xStoreSink, ...)
+//     without m's prefix "enc";
 //   - e.encCode() is s.blocks(e), and the calls of the other copied
-//     methods call their copies;
+//     methods call their copies of the same kind;
+//   - in the store copies, e.encQuant(src, stride, comp) is s.quant(e,
+//     src, stride, comp): the same dct.FDCTQuant, with the block's place
+//     in the coefficient store of the progressive encoder as its output
+//     (x_enc_store.go);
 //   - the checks that drain e.out before the next blocks are gone: a sink
 //     that writes output makes its own room (xEncSeqSink);
 //   - the loops over the strips, and both coordinate loops of encScanStd,
 //     start every iteration with s.poll(), which reports a cancelled
 //     context.
 //
-// The colour conversion, the chroma downsampling, encQuant and
-// dct.FDCTQuant are called, not copied, so the blocks that reach the sink
-// are those that jpeg.Encode codes, in the same order. TestGenStripFresh
-// fails when this file is not what genstrip generates from the sources as
-// they are.
+// The functions of x_enc_strip.go that take a sink (xEncStrips) have a
+// store copy too, xStoreM for xEncM, with the same rewrite of e.encQuant.
+//
+// The colour conversion, the chroma downsampling, encQuant (s.quant in
+// the store copies) and dct.FDCTQuant are called, not copied, so the
+// blocks that reach the sink, or the store, are those that jpeg.Encode,
+// or the sequential extended encoder, codes, in the same order.
+// TestGenStripFresh fails when this file is not what genstrip generates
+// from the sources as they are.
 `
 
 // isEncoderRecv reports whether fd is a method of *encoder with the
@@ -321,9 +416,29 @@ func eSel(x ast.Expr) (string, bool) {
 	return se.Sel.Name, true
 }
 
-// copyName is the name of the copy of the method name.
+// copyName is the name of the sink copy of the method name.
 func copyName(name string) string {
 	return "x" + strings.ToUpper(name[:1]) + name[1:]
+}
+
+// storeName is the name of the store copy of the method name.
+func storeName(name string) string {
+	name = strings.TrimPrefix(name, "enc")
+	return "xStore" + strings.ToUpper(name[:1]) + name[1:]
+}
+
+// extStoreName is the name of the store copy of the function name of an
+// extended source.
+func extStoreName(name string) string {
+	return "xStore" + strings.TrimPrefix(name, "xEnc")
+}
+
+// joinNames joins the names of the sources: "a", "a and b", "a, b and c".
+func joinNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // An edit replaces s.src[start:end] with text.
@@ -332,9 +447,9 @@ type edit struct {
 	text       string
 }
 
-// rewrite returns the copy of m: its doc comment and declaration, with the
-// edits of the package comment applied.
-func rewrite(m *method, copied map[string]bool) ([]byte, error) {
+// rewrite returns the copy of m of the variant v: its doc comment and
+// declaration, with the edits of the package comment applied.
+func rewrite(m *method, copied map[string]bool, v variant) ([]byte, error) {
 	s, fd := m.s, m.decl
 	name := fd.Name.Name
 	var edits []edit
@@ -347,14 +462,14 @@ func rewrite(m *method, copied map[string]bool) ([]byte, error) {
 		if !strings.HasPrefix(doc, "// "+name+" ") {
 			return nil, fmt.Errorf("the doc comment does not start with the name")
 		}
-		doc = "// " + copyName(name) + doc[len("// "+name):]
+		doc = "// " + v.name(name) + doc[len("// "+name):]
 		doc += fmt.Sprintf("\n//\n// It is (*encoder).%s of %s, rewritten by _tools/genstrip.", name, s.name)
 		edits = append(edits, edit{start, s.off(fd.Doc.End()), doc})
 	}
 
 	// The signature: func xM(e *encoder, s xEncSink, params) results {
 	params := strings.TrimSpace(string(s.src[s.off(fd.Type.Params.Opening)+1 : s.off(fd.Type.Params.Closing)]))
-	sig := "func " + copyName(name) + "(e *encoder, s xEncSink"
+	sig := "func " + v.name(name) + "(e *encoder, s " + v.sink
 	if params != "" {
 		sig += ", " + params
 	}
@@ -410,8 +525,14 @@ func rewrite(m *method, copied map[string]bool) ([]byte, error) {
 					fail("%s: encCode with arguments", s.fset.Position(n.Pos()))
 				}
 				edits = append(edits, edit{s.off(n.Pos()), s.off(n.End()), "s.blocks(e)"})
+			case callee == "encQuant" && v.quant:
+				text := "s.quant(e"
+				if len(n.Args) > 0 {
+					text += ", "
+				}
+				edits = append(edits, edit{s.off(n.Fun.Pos()), s.off(n.Lparen) + 1, text})
 			case copied[callee]:
-				text := copyName(callee) + "(e, s"
+				text := v.name(callee) + "(e, s"
 				if len(n.Args) > 0 {
 					text += ", "
 				}
@@ -433,10 +554,14 @@ func rewrite(m *method, copied map[string]bool) ([]byte, error) {
 		}
 	}
 
-	// Apply the edits from the last one back, so that the offsets of the
-	// others stay valid.
-	end := s.off(fd.End())
-	text := slices.Clone(s.src[start:end])
+	return applyEdits(s.src[start:s.off(fd.End())], start, edits)
+}
+
+// applyEdits returns text, which starts at the offset start of its source,
+// with the edits applied: from the last one back, so that the offsets of
+// the others stay valid.
+func applyEdits(text []byte, start int, edits []edit) ([]byte, error) {
+	text = slices.Clone(text)
 	slices.SortFunc(edits, func(a, b edit) int { return b.start - a.start })
 	for i, ed := range edits {
 		if i > 0 && ed.end > edits[i-1].start {
@@ -445,6 +570,96 @@ func rewrite(m *method, copied map[string]bool) ([]byte, error) {
 		text = slices.Concat(text[:ed.start-start], []byte(ed.text), text[ed.end-start:])
 	}
 	return text, nil
+}
+
+// An extFunc is a function of an extended source that takes a sink.
+type extFunc struct {
+	s    *source
+	decl *ast.FuncDecl
+	// sink is the parameter s xEncSink.
+	sink *ast.Field
+}
+
+// sinkParam returns the parameter of fd that has the type xEncSink, or
+// nil.
+func sinkParam(fd *ast.FuncDecl) *ast.Field {
+	for _, p := range fd.Type.Params.List {
+		if isIdent(p.Type, "xEncSink") {
+			return p
+		}
+	}
+	return nil
+}
+
+// rewriteExt returns the store copy of the function f of an extended
+// source: its doc comment and declaration, renamed, with the sink's type
+// *xStoreSink, e.encQuant(args) rewritten to s.quant(e, args), and the
+// calls of the functions in ext (the other functions of the extended
+// sources that take a sink) rewritten to their store copies. It fails if f
+// calls a copied method of *encoder (which would code blocks around the
+// copies) or e.encCode, or uses a function of ext other than by a call.
+func rewriteExt(f *extFunc, copied map[string]bool, ext map[string]string) ([]byte, error) {
+	s, fd := f.s, f.decl
+	name := fd.Name.Name
+	if !strings.HasPrefix(name, "xEnc") {
+		return nil, fmt.Errorf("a function that takes a sink is not named xEnc...")
+	}
+	if len(f.sink.Names) != 1 || f.sink.Names[0].Name != "s" {
+		return nil, fmt.Errorf("the sink parameter is not the one parameter s")
+	}
+	var edits []edit
+	start := s.off(fd.Pos())
+	if fd.Doc != nil {
+		start = s.off(fd.Doc.Pos())
+		doc := string(s.src[start:s.off(fd.Doc.End())])
+		if !strings.HasPrefix(doc, "// "+name+" ") {
+			return nil, fmt.Errorf("the doc comment does not start with the name")
+		}
+		doc = "// " + ext[name] + doc[len("// "+name):]
+		doc += fmt.Sprintf("\n//\n// It is %s of %s, rewritten by _tools/genstrip.", name, s.name)
+		edits = append(edits, edit{start, s.off(fd.Doc.End()), doc})
+	}
+	edits = append(edits,
+		edit{s.off(fd.Name.Pos()), s.off(fd.Name.End()), ext[name]},
+		edit{s.off(f.sink.Type.Pos()), s.off(f.sink.Type.End()), "*xStoreSink"})
+
+	var err error
+	fail := func(format string, args ...any) {
+		if err == nil {
+			err = fmt.Errorf(format, args...)
+		}
+	}
+	calls := map[*ast.Ident]bool{}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if callee, ok := eSel(n.Fun); ok {
+				switch {
+				case callee == "encQuant":
+					text := "s.quant(e"
+					if len(n.Args) > 0 {
+						text += ", "
+					}
+					edits = append(edits, edit{s.off(n.Fun.Pos()), s.off(n.Lparen) + 1, text})
+				case callee == "encCode" || copied[callee]:
+					fail("%s: e.%s codes blocks around the store", s.fset.Position(n.Pos()), callee)
+				}
+			}
+			if id, ok := n.Fun.(*ast.Ident); ok && ext[id.Name] != "" {
+				calls[id] = true
+				edits = append(edits, edit{s.off(id.Pos()), s.off(id.End()), ext[id.Name]})
+			}
+		case *ast.Ident:
+			if ext[n.Name] != "" && !calls[n] {
+				fail("%s: %s is used other than by a call", s.fset.Position(n.Pos()), n.Name)
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return applyEdits(s.src[start:s.off(fd.End())], start, edits)
 }
 
 // isDrainCheck reports whether is is the statement
@@ -479,11 +694,11 @@ func wholeLines(src []byte, lo, hi int) (int, int, bool) {
 	return lo, hi, true
 }
 
-// usedImports returns the paths of the imports of m's file that m's
-// declaration uses.
-func usedImports(m *method) []string {
+// usedImports returns the paths of the imports of s that the declaration
+// decl uses.
+func usedImports(s *source, decl ast.Node) []string {
 	byName := map[string]string{}
-	for _, im := range m.s.file.Imports {
+	for _, im := range s.file.Imports {
 		p, _ := strconv.Unquote(im.Path.Value)
 		n := p[strings.LastIndex(p, "/")+1:]
 		if im.Name != nil {
@@ -492,7 +707,7 @@ func usedImports(m *method) []string {
 		byName[n] = p
 	}
 	var out []string
-	ast.Inspect(m.decl, func(n ast.Node) bool {
+	ast.Inspect(decl, func(n ast.Node) bool {
 		if se, ok := n.(*ast.SelectorExpr); ok {
 			if id, ok := se.X.(*ast.Ident); ok && id.Obj == nil {
 				if p, ok := byName[id.Name]; ok {
@@ -515,10 +730,11 @@ func license(s *source) string {
 	return ""
 }
 
-// check parses the generated file and verifies that no copy touches the
-// output, directly or through a method or function in users (outputUsers),
-// and that every copy of a caller of encCode passes blocks to the sink.
-func check(src []byte, copied map[string]bool, users *outputUse) error {
+// check parses the generated file and verifies that it has want
+// functions, that no copy touches the output, directly or through a method
+// or function in users (outputUsers), and that no store copy quantizes
+// into e's batch with e.encQuant.
+func check(src []byte, want int, users *outputUse) error {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, genFile, src, 0)
 	if err != nil {
@@ -541,6 +757,8 @@ func check(src []byte, copied map[string]bool, users *outputUse) error {
 					errs = append(errs, fmt.Errorf("%s: %s uses e.%s, which touches the output (%s)", fset.Position(n.Pos()), fd.Name.Name, sel, users.methods[sel]))
 				case !ok && isEncoderType(n.X) && users.methods[n.Sel.Name] != "":
 					errs = append(errs, fmt.Errorf("%s: %s uses (*encoder).%s, which touches the output (%s)", fset.Position(n.Pos()), fd.Name.Name, n.Sel.Name, users.methods[n.Sel.Name]))
+				case ok && sel == "encQuant" && strings.HasPrefix(fd.Name.Name, "xStore"):
+					errs = append(errs, fmt.Errorf("%s: %s quantizes into the batch after the rewrite", fset.Position(n.Pos()), fd.Name.Name))
 				}
 			case *ast.Ident:
 				if why := users.funcs[n.Name]; why != "" {
@@ -556,8 +774,8 @@ func check(src []byte, copied map[string]bool, users *outputUse) error {
 			n++
 		}
 	}
-	if n != len(copied) {
-		errs = append(errs, fmt.Errorf("%d functions generated, want %d", n, len(copied)))
+	if n != want {
+		errs = append(errs, fmt.Errorf("%d functions generated, want %d", n, want))
 	}
 	return errors.Join(errs...)
 }
