@@ -180,11 +180,11 @@ func xStoreGeometry(st *xEncStore, b image.Rectangle, l xEncLayout) {
 // bounds b in layout l: xStoreBlockBytes per block of the MCU grid of
 // every component, padding blocks included, and 0 for an empty image. It
 // fails, with jpeg.Encode's error "image is too large to encode", where
-// jpeg.Encode does (65536 pixels wide or high, or more), where Dx or Dy
-// overflows (jpeg.Encode runs image/jpeg's coordinate loops there, which
-// do not end in practice; the store has no size), and where the size
-// exceeds the largest int (on 32-bit platforms). It allocates nothing but
-// the error.
+// jpeg.Encode does (65536 pixels wide or high, or more) and where Dx or
+// Dy overflows (jpeg.Encode runs image/jpeg's coordinate loops there,
+// which do not end in practice; the store has no size). A size above the
+// largest int (on 32-bit platforms) is returned: xStoreLimit rejects it
+// after the comparison with MaxMemory. It allocates nothing but the error.
 func xStoreSize(b image.Rectangle, l xEncLayout) (int64, error) {
 	if b.Dx() >= 1<<16 || b.Dy() >= 1<<16 {
 		return 0, errTooLargeToEncode()
@@ -197,12 +197,9 @@ func xStoreSize(b image.Rectangle, l xEncLayout) (int64, error) {
 	}
 	var st xEncStore
 	xStoreGeometry(&st, b, l)
-	// At most 3 * 8192 * 8192 blocks (4:4:4): about 27 GB, which fits.
-	n := int64(st.blocks) * xStoreBlockBytes
-	if n > math.MaxInt {
-		return 0, errTooLargeToEncode()
-	}
-	return n, nil
+	// At most 3 * 8192 * 8192 blocks (4:4:4): about 27 GB, which fits in
+	// an int64, and st.blocks fits in a 32-bit int.
+	return int64(st.blocks) * xStoreBlockBytes, nil
 }
 
 // errTooLargeToEncode returns jpeg.Encode's error for an image it cannot
@@ -214,8 +211,12 @@ func errTooLargeToEncode() error {
 // xStoreLimit returns the size of the store of an encode of an image with
 // bounds b in layout l (xStoreSize, with its errors) and, if maxMemory > 0,
 // compares it with maxMemory: a store larger than that is an
-// *XEncMemoryError, and a size equal to it passes. It allocates nothing
-// but the error.
+// *XEncMemoryError, and a size equal to it passes. A store that passes
+// but is larger than the largest int, which only 32-bit platforms have
+// (4:4:4 from about 18350x18350 pixels), cannot be allocated: it fails
+// with jpeg.Encode's error "image is too large to encode". The comparison
+// with maxMemory comes first, so that a caller who set a limit gets the
+// limit's error on every platform. It allocates nothing but the error.
 func xStoreLimit(b image.Rectangle, l xEncLayout, maxMemory int64) (int64, error) {
 	size, err := xStoreSize(b, l)
 	if err != nil {
@@ -223,6 +224,9 @@ func xStoreLimit(b image.Rectangle, l xEncLayout, maxMemory int64) (int64, error
 	}
 	if maxMemory > 0 && size > maxMemory {
 		return 0, &XEncMemoryError{Size: size, Max: maxMemory}
+	}
+	if size > math.MaxInt {
+		return 0, errTooLargeToEncode()
 	}
 	return size, nil
 }

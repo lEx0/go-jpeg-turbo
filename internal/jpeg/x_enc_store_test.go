@@ -473,16 +473,55 @@ func TestStoreGeometry(t *testing.T) {
 			}
 		}
 	}
-	// The largest images: 65535 pixels wide and high, 4:4:4.
+	// The largest images: 65535 pixels wide and high, 4:4:4. The size is
+	// computed on every platform. Above the largest int (32-bit
+	// platforms) xStoreLimit fails it with jpeg.Encode's error, but only
+	// after the comparison with MaxMemory, so that a limit gives the
+	// limit's error everywhere.
 	b := image.Rect(0, 0, 65535, 65535)
-	size, err := xStoreSize(b, xLayout444)
 	want := int64(3*8192*8192) * 136
+	if size, err := xStoreSize(b, xLayout444); err != nil || size != want {
+		t.Errorf("65535x65535 4:4:4: size %d, error %v; want %d", size, err, want)
+	}
+	size, err := xStoreLimit(b, xLayout444, 0)
 	if want > math.MaxInt {
 		if err == nil || err.Error() != "jpeg: image is too large to encode" {
-			t.Errorf("65535x65535 4:4:4: size %d, error %v; want jpeg: image is too large to encode", size, err)
+			t.Errorf("65535x65535 4:4:4 without a limit: size %d, error %v; want jpeg: image is too large to encode", size, err)
 		}
 	} else if err != nil || size != want {
-		t.Errorf("65535x65535 4:4:4: size %d, error %v; want %d", size, err, want)
+		t.Errorf("65535x65535 4:4:4 without a limit: size %d, error %v; want %d", size, err, want)
+	}
+	for _, limit := range []int64{1 << 30, want - 1} {
+		var me *XEncMemoryError
+		if _, err := xStoreLimit(b, xLayout444, limit); !errors.As(err, &me) || me.Size != want || me.Max != limit {
+			t.Errorf("65535x65535 4:4:4, limit %d: %v", limit, err)
+		}
+	}
+	if size, err := xStoreLimit(b, xLayout444, want); want <= math.MaxInt && (err != nil || size != want) {
+		t.Errorf("65535x65535 4:4:4, limit %d: size %d, error %v", want, size, err)
+	}
+	// A store just above the largest 32-bit int: 4:4:4 at 18360x18360
+	// (2295 x 2295 blocks per component). On 32-bit platforms it fails
+	// without a limit and with a limit at its size or above, and gives
+	// the limit's error below; elsewhere it passes.
+	b32 := image.Rect(0, 0, 18360, 18360)
+	want32 := int64(3*2295*2295) * 136
+	if want32 <= math.MaxInt32 {
+		t.Fatalf("18360x18360 4:4:4: %d bytes, not above the largest 32-bit int", want32)
+	}
+	for _, limit := range []int64{0, want32, math.MaxInt64} {
+		size, err := xStoreLimit(b32, xLayout444, limit)
+		if want32 > math.MaxInt {
+			if err == nil || err.Error() != "jpeg: image is too large to encode" {
+				t.Errorf("18360x18360 4:4:4, limit %d: size %d, error %v; want jpeg: image is too large to encode", limit, size, err)
+			}
+		} else if err != nil || size != want32 {
+			t.Errorf("18360x18360 4:4:4, limit %d: size %d, error %v; want %d", limit, size, err, want32)
+		}
+	}
+	var me *XEncMemoryError
+	if _, err := xStoreLimit(b32, xLayout444, want32-1); !errors.As(err, &me) || me.Size != want32 || me.Max != want32-1 {
+		t.Errorf("18360x18360 4:4:4, limit %d: %v", want32-1, err)
 	}
 	for _, b := range []image.Rectangle{image.Rect(0, 0, 1<<16, 1), image.Rect(0, 0, 1, 1<<16), image.Rect(-5, 0, 65531, 1)} {
 		if _, err := xStoreSize(b, xLayout420); err == nil || err.Error() != "jpeg: image is too large to encode" {
