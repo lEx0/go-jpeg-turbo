@@ -25,7 +25,9 @@
 //
 //	jpegtran -copy none -progressive
 //
-// applied to jpeg.Encode's output for every case of internal/encoracle, and
+// applied to the sequential encode of every case of internal/encoracle
+// (jpeg.Encode's output for SubsamplingAuto, jpegenc's for the other
+// subsamplings), and
 // the whole jpegtran output of the few cases in encoracle.DebugIDs
 // (<id>.jpg), and tables.txt, the Huffman tables of the golden files that
 // needed length limiting with the symbol counts they were made from. It
@@ -33,8 +35,10 @@
 // never runs it.
 //
 // It also checks, for every case: that jpeg.Encode's output equals
-// image/jpeg's, so the manifest does not depend on this repository's
-// encoder; that jpegtran kept the coefficients (internal/ljref decodes both
+// image/jpeg's, and jpegenc's output internal/encref's (image/jpeg's writer
+// generalised to the other sampling factors), so the manifest does not
+// depend on this repository's encoder; that jpegtran kept the coefficients
+// (internal/ljref decodes both
 // files); and that every table jpegtran wrote is what internal/ljref's port
 // of jpeg_gen_optimal_table makes from the scan's symbol counts (C-E6).
 //
@@ -66,8 +70,10 @@ import (
 	"time"
 
 	"github.com/lEx0/go-jpeg-turbo/internal/encoracle"
+	"github.com/lEx0/go-jpeg-turbo/internal/encref"
 	"github.com/lEx0/go-jpeg-turbo/internal/ljref"
 	"github.com/lEx0/go-jpeg-turbo/jpeg"
+	"github.com/lEx0/go-jpeg-turbo/jpegenc"
 )
 
 func main() {
@@ -224,21 +230,49 @@ func check(c encoracle.Case, seq, prog []byte) ([]ljref.TableCase, error) {
 	return tcs, nil
 }
 
-// encode writes jpeg.Encode's output for a case, after checking that
-// image/jpeg writes the same bytes.
+// subsamplings maps the subsamplings of the cases to jpegenc's. encref's
+// Sub constants have jpegenc's values, which are internal/jpeg's (its
+// tests and jpegenc's check them).
+var subsamplings = map[string]jpegenc.Subsampling{
+	encoracle.Subsampling444:  jpegenc.Subsampling444,
+	encoracle.Subsampling422:  jpegenc.Subsampling422,
+	encoracle.Subsampling440:  jpegenc.Subsampling440,
+	encoracle.SubsamplingGray: jpegenc.SubsamplingGray,
+	encoracle.Subsampling420:  jpegenc.Subsampling420,
+}
+
+// encode writes the sequential file of a case: jpeg.Encode's output for
+// SubsamplingAuto, after checking that image/jpeg writes the same bytes,
+// and jpegenc's for the other subsamplings, after checking that
+// internal/encref writes the same bytes.
 func encode(w io.Writer, c encoracle.Case, m image.Image) error {
-	if c.Subsampling != encoracle.SubsamplingAuto {
-		return fmt.Errorf("subsampling %q needs jpegenc", c.Subsampling)
-	}
-	var ours, std bytes.Buffer
-	if err := jpeg.Encode(&ours, m, &jpeg.Options{Quality: c.Quality}); err != nil {
-		return err
-	}
-	if err := stdjpeg.Encode(&std, m, &stdjpeg.Options{Quality: c.Quality}); err != nil {
-		return err
-	}
-	if !bytes.Equal(ours.Bytes(), std.Bytes()) {
-		return fmt.Errorf("jpeg.Encode and image/jpeg.Encode differ")
+	var ours, ref bytes.Buffer
+	if c.Subsampling == encoracle.SubsamplingAuto {
+		if err := jpeg.Encode(&ours, m, &jpeg.Options{Quality: c.Quality}); err != nil {
+			return err
+		}
+		if err := stdjpeg.Encode(&ref, m, &stdjpeg.Options{Quality: c.Quality}); err != nil {
+			return err
+		}
+		if !bytes.Equal(ours.Bytes(), ref.Bytes()) {
+			return fmt.Errorf("jpeg.Encode and image/jpeg.Encode differ")
+		}
+	} else {
+		sub, ok := subsamplings[c.Subsampling]
+		if !ok {
+			return fmt.Errorf("unknown subsampling %q", c.Subsampling)
+		}
+		if err := jpegenc.Encode(&ours, m, &jpegenc.Options{Quality: c.Quality, Subsampling: sub}); err != nil {
+			return err
+		}
+		l, ok := encref.LayoutOf(m, int(sub))
+		if !ok {
+			return fmt.Errorf("encref has no layout for subsampling %q", c.Subsampling)
+		}
+		ref.Write(encref.Encode(m, c.Quality, l))
+		if !bytes.Equal(ours.Bytes(), ref.Bytes()) {
+			return fmt.Errorf("jpegenc and internal/encref differ")
+		}
 	}
 	_, err := w.Write(ours.Bytes())
 	return err

@@ -123,7 +123,7 @@ func (m *Manifest) Write(w io.Writer) error {
 	b.WriteString("# Golden manifest of the progressive encoder (docs/extended-api.md, C-E2).\n")
 	b.WriteString("# Written by go run ./_tools/progoracle; do not edit.\n")
 	b.WriteString(versionPrefix + m.Jpegtran + "\n")
-	b.WriteString("# Input: the case's sequential encode (SubsamplingAuto: jpeg.Encode) of internal/encoracle's image.\n")
+	b.WriteString("# Input: the case's sequential encode of internal/encoracle's image (auto: jpeg.Encode; others: jpegenc, equal to internal/encref).\n")
 	b.WriteString("# Command: jpegtran " + strings.Join(ProgressiveArgs, " ") + "\n")
 	b.WriteString("# Columns: case ID, SHA-256 of the output from the SOF2 marker to EOI, its length.\n")
 	for _, e := range m.Entries {
@@ -236,7 +236,8 @@ func Jpegtran(path string, in []byte, args ...string) ([]byte, error) {
 }
 
 // EncodeFunc writes the sequential encode of a case's image: for
-// SubsamplingAuto, jpeg.Encode(w, m, &jpeg.Options{Quality: c.Quality}).
+// SubsamplingAuto, jpeg.Encode(w, m, &jpeg.Options{Quality: c.Quality});
+// for the other subsamplings, jpegenc.Encode with that Subsampling.
 type EncodeFunc func(w io.Writer, c Case, m image.Image) error
 
 // Run computes the manifest entries of cases with the jpegtran at path, on

@@ -232,13 +232,24 @@ func TestProgressive(t *testing.T) {
 	}
 }
 
+// oracleSubs maps the subsamplings of internal/encoracle's cases to
+// jpegenc's.
+var oracleSubs = map[string]jpegenc.Subsampling{
+	encoracle.SubsamplingAuto: jpegenc.SubsamplingAuto,
+	encoracle.Subsampling444:  jpegenc.Subsampling444,
+	encoracle.Subsampling422:  jpegenc.Subsampling422,
+	encoracle.Subsampling440:  jpegenc.Subsampling440,
+	encoracle.SubsamplingGray: jpegenc.SubsamplingGray,
+	encoracle.Subsampling420:  jpegenc.Subsampling420,
+}
+
 // TestProgressiveGolden is C-E2 through the public API: for the cases of
 // internal/encoracle (with -short, every seventh), the file that each
-// entry point in turn writes with Progressive and the case's quality has
-// the segments before SOF2 of Encode's file without Progressive, which is
-// jpeg.Encode's, and from SOF2 to EOI the length and SHA-256 that
-// testdata/jpegenc/golden.txt records for libjpeg-turbo 3.2.0's
-// jpegtran -copy none -progressive of that file.
+// entry point in turn writes with Progressive and the case's quality and
+// subsampling has the segments before SOF2 of Encode's file without
+// Progressive (jpeg.Encode's for SubsamplingAuto), and from SOF2 to EOI
+// the length and SHA-256 that testdata/jpegenc/golden.txt records for
+// libjpeg-turbo 3.2.0's jpegtran -copy none -progressive of that file.
 func TestProgressiveGolden(t *testing.T) {
 	f, err := os.Open("../testdata/jpegenc/golden.txt")
 	if err != nil {
@@ -263,8 +274,13 @@ func TestProgressiveGolden(t *testing.T) {
 			t.Errorf("%s: not in the manifest", id)
 			return
 		}
+		sub, ok := oracleSubs[c.Subsampling]
+		if !ok {
+			t.Errorf("%s: unknown subsampling", id)
+			return
+		}
 		m := c.Image()
-		o := &jpegenc.Options{Quality: c.Quality}
+		o := &jpegenc.Options{Quality: c.Quality, Subsampling: sub}
 		seq := entries[0].run(m, o)
 		en := entries[i%len(entries)]
 		got := en.run(m, progressive(o))

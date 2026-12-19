@@ -31,7 +31,9 @@
 //	jpegtran -copy none -progressive
 //
 // applied to the sequential file that the case's encoder writes (for
-// SubsamplingAuto, jpeg.Encode with the case's quality). jpegtran keeps the
+// SubsamplingAuto, jpeg.Encode with the case's quality; for the other
+// subsamplings, jpegenc's encode with that Subsampling, which
+// _tools/progoracle checks against internal/encref). jpegtran keeps the
 // quantized coefficients and recodes them with libjpeg's default scan script
 // and a Huffman table optimized per scan, so from the SOF2 marker on its
 // output is what jpegenc's Progressive option must write.
@@ -74,11 +76,22 @@ const (
 	Photo    = "photo"    // smooth waves with edges and mild noise
 )
 
-// SubsamplingAuto is the only subsampling of phase 0: jpeg.Encode's choice
-// (gray for *image.Gray, else 4:2:0), jpegenc.SubsamplingAuto. Track 3A
-// adds the other jpegenc subsamplings as new tokens and new cases; the IDs
-// of existing cases do not change.
-const SubsamplingAuto = "auto"
+// Subsamplings, the last part of a case ID. SubsamplingAuto is
+// jpeg.Encode's choice (gray for *image.Gray, else 4:2:0),
+// jpegenc.SubsamplingAuto, the only subsampling of phase 0; the others are
+// jpegenc's Subsampling444, Subsampling422, Subsampling440,
+// SubsamplingGray and Subsampling420, added after track 3A without
+// changing the IDs of the existing cases. The cases use SubsamplingGray
+// only with colour sources and Subsampling420 only with Gray (three
+// components from one), where they differ from SubsamplingAuto.
+const (
+	SubsamplingAuto = "auto"
+	Subsampling444  = "444"
+	Subsampling422  = "422"
+	Subsampling440  = "440"
+	SubsamplingGray = "gray"
+	Subsampling420  = "420"
+)
 
 // The offset of a sub-image case inside its parent image, and the parent's
 // extra size beyond the sub-image. Odd offsets misalign the 4:2:0 chroma.
@@ -96,11 +109,11 @@ type Case struct {
 	// above the width), as a cropped source is.
 	Sub         bool
 	Quality     int
-	Subsampling string // SubsamplingAuto
+	Subsampling string // one of the Subsampling constants
 }
 
-// ID names the case in the manifest, e.g. "rgba-photo-17x15-q75-auto" or
-// "ycc420-photo-333x211-sub-q75-auto".
+// ID names the case in the manifest, e.g. "rgba-photo-17x15-q75-auto",
+// "ycc420-photo-333x211-sub-q75-auto" or "gray-noise-150x103-q90-422".
 func (c Case) ID() string {
 	sub := ""
 	if c.Sub {
@@ -146,11 +159,12 @@ var DebugIDs = []string{
 
 var cases = buildCases()
 
-// buildCases enumerates about 500 cases: every small size with every
-// source and a rotating subset of qualities and patterns; the medium sizes
-// with every pattern and quality (the source rotating) plus sub-images;
-// 960×1280 with every quality; and two 2048×1032 images whose 33 024 luma
-// blocks force the 0x7FFF EOB-run flush.
+// buildCases enumerates about 700 cases. With SubsamplingAuto: every small
+// size with every source and a rotating subset of qualities and patterns;
+// the medium sizes with every pattern and quality (the source rotating)
+// plus sub-images; 960×1280 with every quality; and two 2048×1032 images
+// whose 33 024 luma blocks force the 0x7FFF EOB-run flush. With the other
+// subsamplings (buildOtherCases): the same sizes, fewer cases of each.
 func buildCases() []Case {
 	var cs []Case
 	add := func(src, pat string, sz image.Point, sub bool, q int) {
@@ -199,6 +213,7 @@ func buildCases() []Case {
 	huge := image.Pt(2048, 1032)
 	add(Gray, Flat, huge, false, 75)
 	add(RGBA, Gradient, huge, false, 50)
+	cs = append(cs, buildOtherCases()...)
 
 	slices.SortFunc(cs, func(a, b Case) int { return strings.Compare(a.ID(), b.ID()) })
 	for i := 1; i < len(cs); i++ {
@@ -206,6 +221,61 @@ func buildCases() []Case {
 			panic("encoracle: duplicate case " + cs[i].ID())
 		}
 	}
+	return cs
+}
+
+// buildOtherCases enumerates the cases of the subsamplings other than
+// SubsamplingAuto. jpeg.Encode writes only gray and 4:2:0, whose
+// interleaved DC scans get libjpeg's dummy blocks at odd luma block
+// counts; 4:2:2 and 4:4:0 get them at odd counts across or down only,
+// 4:4:4 has none and codes chroma grids as large as the luma's. So: every
+// small size with 4:4:4, 4:2:2 and 4:4:0 for two sources each, the
+// source, pattern and quality rotating, and with gray from a colour
+// source or 4:2:0 from gray in turn; the medium sizes with every pattern
+// in 4:4:4, 4:2:2 and 4:4:0 (source and quality rotating), a sub-image
+// in 4:2:2 and 4:4:0, and gray and 4:2:0 once each; the 960×1280 photo in
+// every layout at q75; and three 2048×1032 images whose 33 024 luma (and
+// in 4:4:4 chroma) blocks force the 0x7FFF EOB-run flush.
+func buildOtherCases() []Case {
+	var cs []Case
+	add := func(src, pat string, sz image.Point, sub bool, q int, ss string) {
+		cs = append(cs, Case{Source: src, Pattern: pat, W: sz.X, H: sz.Y, Sub: sub, Quality: q, Subsampling: ss})
+	}
+	three := []string{Subsampling444, Subsampling422, Subsampling440}
+	colour := []string{RGBA, YCbCr420, YCbCr444}
+	for si, sz := range smallSizes {
+		for oi, ss := range three {
+			for j := range 2 {
+				add(sources4[(si+oi+2*j)%4], patterns[(si+oi+3*j)%5], sz, false, qualities[(si+2*oi+3*j)%6], ss)
+			}
+		}
+		if si%2 == 0 {
+			add(colour[si/2%3], patterns[(si+3)%5], sz, false, qualities[(si+1)%6], SubsamplingGray)
+		} else {
+			add(Gray, patterns[(si+1)%5], sz, false, qualities[(si+4)%6], Subsampling420)
+		}
+	}
+	for si, sz := range mediumSizes {
+		for oi, ss := range three {
+			for pi, pat := range patterns {
+				add(sources4[(si+oi+pi)%4], pat, sz, false, qualities[(si+oi+pi)%6], ss)
+			}
+		}
+		add(RGBA, Photo, sz, true, 75, Subsampling422)
+		add(YCbCr420, Photo, sz, true, 75, Subsampling440)
+		add(colour[si], Edges, sz, false, qualities[si+2], SubsamplingGray)
+		add(Gray, Noise, sz, false, qualities[si+3], Subsampling420)
+	}
+	big := image.Pt(960, 1280)
+	for _, ss := range three {
+		add(RGBA, Photo, big, false, 75, ss)
+	}
+	add(RGBA, Photo, big, false, 75, SubsamplingGray)
+	add(Gray, Photo, big, false, 75, Subsampling420)
+	huge := image.Pt(2048, 1032)
+	add(RGBA, Flat, huge, false, 75, Subsampling422)
+	add(RGBA, Gradient, huge, false, 50, Subsampling440)
+	add(YCbCr444, Flat, huge, false, 75, Subsampling444)
 	return cs
 }
 

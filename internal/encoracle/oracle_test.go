@@ -38,17 +38,45 @@ import (
 	"testing"
 
 	"github.com/lEx0/go-jpeg-turbo/jpeg"
+	"github.com/lEx0/go-jpeg-turbo/jpegenc"
 )
 
 const dir = "../../testdata/jpegenc"
 
+// jpegencSubs maps the subsamplings of the cases to jpegenc's.
+var jpegencSubs = map[string]jpegenc.Subsampling{
+	SubsamplingAuto: jpegenc.SubsamplingAuto,
+	Subsampling444:  jpegenc.Subsampling444,
+	Subsampling422:  jpegenc.Subsampling422,
+	Subsampling440:  jpegenc.Subsampling440,
+	SubsamplingGray: jpegenc.SubsamplingGray,
+	Subsampling420:  jpegenc.Subsampling420,
+}
+
+// encode is the EncodeFunc of the manifest: jpeg.Encode for
+// SubsamplingAuto, jpegenc's encode for the other subsamplings.
+func encode(w io.Writer, c Case, m image.Image) error {
+	if c.Subsampling == SubsamplingAuto {
+		return jpeg.Encode(w, m, &jpeg.Options{Quality: c.Quality})
+	}
+	sub, ok := jpegencSubs[c.Subsampling]
+	if !ok {
+		return fmt.Errorf("unknown subsampling %q", c.Subsampling)
+	}
+	return jpegenc.Encode(w, m, &jpegenc.Options{Quality: c.Quality, Subsampling: sub})
+}
+
 // TestCases checks the case list: its size, order, lookup, and that it
-// covers what the manifest is for.
+// covers what the manifest is for: every source, pattern, quality and
+// subsampling, odd sizes, and for 4:2:2 and 4:4:0 luma block counts that
+// are odd across or down, which give their interleaved DC scans dummy
+// blocks.
 func TestCases(t *testing.T) {
 	cs := Cases()
-	if len(cs) != 484 {
-		t.Errorf("%d cases, want 484 (update this test and regenerate the manifest together)", len(cs))
+	if len(cs) != 717 {
+		t.Errorf("%d cases, want 717 (update this test and regenerate the manifest together)", len(cs))
 	}
+	subs := []string{SubsamplingAuto, Subsampling444, Subsampling422, Subsampling440, SubsamplingGray, Subsampling420}
 	seen := map[string]bool{}
 	for i, c := range cs {
 		id := c.ID()
@@ -58,9 +86,17 @@ func TestCases(t *testing.T) {
 		if got, ok := Lookup(id); !ok || got != c {
 			t.Fatalf("Lookup(%s) = %v, %v", id, got, ok)
 		}
-		if !slices.Contains(qualities, c.Quality) || c.Subsampling != SubsamplingAuto || c.W < 1 || c.H < 1 {
+		if !slices.Contains(qualities, c.Quality) || !slices.Contains(subs, c.Subsampling) || c.W < 1 || c.H < 1 {
 			t.Errorf("%s: bad case", id)
 		}
+		// Gray from a gray source and 4:2:0 from a colour one would
+		// repeat SubsamplingAuto's file.
+		if (c.Subsampling == SubsamplingGray) == (c.Source == Gray) && (c.Subsampling == SubsamplingGray || c.Subsampling == Subsampling420) {
+			t.Errorf("%s: SubsamplingAuto's file", id)
+		}
+		seen[c.Subsampling+"/"+c.Source] = true
+		seen[fmt.Sprintf("%s:%dx%d", c.Subsampling, c.W, c.H)] = true
+		seen[fmt.Sprintf("%s:blocks%%2:%d%d", c.Subsampling, (c.W+7)/8%2, (c.H+7)/8%2)] = true
 		seen[c.Source] = true
 		seen[c.Pattern] = true
 		seen[fmt.Sprint("q", c.Quality)] = true
@@ -76,6 +112,11 @@ func TestCases(t *testing.T) {
 		"q1", "q10", "q50", "q75", "q90", "q100", "subtrue", "subfalse",
 		"1x1", "150x103", "333x211", "257x131", "960x1280", "2048x1032",
 		"ycc420%2:11", "ycc420%2:10", "ycc420%2:01", "rgba%2:11", "gray%2:11",
+		"444/rgba", "444/gray", "444/ycc420", "444/ycc444", "422/rgba", "422/gray", "422/ycc420", "422/ycc444",
+		"440/rgba", "440/gray", "440/ycc420", "440/ycc444", "gray/rgba", "gray/ycc420", "gray/ycc444", "420/gray",
+		"422:blocks%2:10", "422:blocks%2:11", "422:blocks%2:00", "440:blocks%2:01", "440:blocks%2:11", "440:blocks%2:00",
+		"444:960x1280", "422:960x1280", "440:960x1280", "gray:960x1280", "420:960x1280",
+		"444:2048x1032", "422:2048x1032", "440:2048x1032", "444:1x1", "422:1x1", "440:1x1",
 	} {
 		if !seen[k] {
 			t.Errorf("no case with %s", k)
@@ -124,7 +165,7 @@ func pixels(m image.Image) []byte {
 // these exact pixels. The generators use integer arithmetic only, so every
 // architecture gives the same images. If this changes on purpose,
 // regenerate testdata/jpegenc with _tools/progoracle and update it.
-const imagesSum = "d93d5b46ef7df132de79285232599c2468050501abb8b8827e470c1d0d92a7fa"
+const imagesSum = "f7b720fb37cee016d6cb30badd4b9adc0f45ad345fb6bd74b6a0395a7233cb41"
 
 func TestImages(t *testing.T) {
 	h := sha256.New()
@@ -199,7 +240,7 @@ func TestManifest(t *testing.T) {
 
 // TestDebugFiles checks the committed jpegtran outputs against the
 // manifest: exactly the files of DebugIDs, each with the manifest's tail,
-// and with the frame header of jpeg.Encode's file for the case (the part of
+// and with the frame header of the case's sequential file (the part of
 // the tail jpegenc copies from the sequential prefix's frame).
 func TestDebugFiles(t *testing.T) {
 	m, _ := readManifest(t)
@@ -231,7 +272,7 @@ func TestDebugFiles(t *testing.T) {
 		}
 		c, _ := Lookup(id)
 		var seq bytes.Buffer
-		if err := jpeg.Encode(&seq, c.Image(), &jpeg.Options{Quality: c.Quality}); err != nil {
+		if err := encode(&seq, c, c.Image()); err != nil {
 			t.Fatal(err)
 		}
 		_, rest, sof, err := SplitSOF(seq.Bytes())
@@ -386,9 +427,7 @@ func TestJpegtranRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc := func(w io.Writer, c Case, m image.Image) error {
-		return jpeg.Encode(w, m, &jpeg.Options{Quality: c.Quality})
-	}
+	enc := encode
 	cs := Cases()[:20]
 	fake := fakeJpegtran(t)
 
@@ -458,9 +497,7 @@ func TestJpegtranLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, data := readManifest(t)
-	entries, err := Run(path, Cases(), func(w io.Writer, c Case, m image.Image) error {
-		return jpeg.Encode(w, m, &jpeg.Options{Quality: c.Quality})
-	}, runtime.GOMAXPROCS(0), nil)
+	entries, err := Run(path, Cases(), encode, runtime.GOMAXPROCS(0), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

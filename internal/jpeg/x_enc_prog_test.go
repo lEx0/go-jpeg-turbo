@@ -159,9 +159,20 @@ func xParallel(n int, f func(i int)) {
 	wg.Wait()
 }
 
+// xOracleSubs maps the subsamplings of internal/encoracle's cases to
+// XSubsampling.
+var xOracleSubs = map[string]XSubsampling{
+	encoracle.SubsamplingAuto: XSubsamplingAuto,
+	encoracle.Subsampling444:  XSubsampling444,
+	encoracle.Subsampling422:  XSubsampling422,
+	encoracle.Subsampling440:  XSubsampling440,
+	encoracle.SubsamplingGray: XSubsamplingGray,
+	encoracle.Subsampling420:  XSubsampling420,
+}
+
 // TestJpegtranGolden is C-E2 against the manifest: for every case of
-// internal/encoracle, the progressive file of the case's image at its quality,
-// with SubsamplingAuto, has the sequential file's segments before the
+// internal/encoracle, the progressive file of the case's image at its
+// quality and subsampling has the sequential file's segments before the
 // frame header, the same frame header but for SOF2, and from there to EOI
 // the length and SHA-256 that the manifest records for jpegtran 3.2.0's
 // -copy none -progressive of the sequential file. jpegtran keeps the
@@ -192,8 +203,13 @@ func TestJpegtranGolden(t *testing.T) {
 			t.Errorf("%s: not in the manifest", id)
 			return
 		}
+		sub, ok := xOracleSubs[c.Subsampling]
+		if !ok {
+			t.Errorf("%s: unknown subsampling", id)
+			return
+		}
 		m := c.Image()
-		o := &XEncOptions{Quality: c.Quality}
+		o := &XEncOptions{Quality: c.Quality, Subsampling: sub}
 		ctxs := []context.Context{xPoll}
 		if debug[id] {
 			ctxs = append(ctxs, context.Background())
