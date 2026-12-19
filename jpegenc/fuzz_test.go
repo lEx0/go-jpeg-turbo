@@ -22,6 +22,7 @@
 package jpegenc_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -74,26 +75,58 @@ func malformed(kind uint8, r image.Rectangle, extra, cut int, pix []byte) image.
 	}
 }
 
-// FuzzEncoder is the part of the spec's FuzzEncoder (docs/extended-api.md
-// §13) that this version has: any Options (valid or not, nil included),
-// any entry point (selected by flags), every kind of source image up to
-// 70x70 at any origin, well formed or malformed. Invalid options must
-// fail with ErrOptions before anything is written. Options that resolve
-// to jpeg.Encode's layout for the image must give jpeg.Encode's bytes,
-// errors and panics, which must be image/jpeg's (C-E0); the other
-// subsamplings the reference encoder's (internal/encref).
+// progRun runs the k-th of entries with a countWriter for those that
+// write, recovering a panic, and returns the outcome and the number of
+// Writes (1 for the Append entries).
+func progRun(k int, m image.Image, o *jpegenc.Options) (res result, writes int) {
+	if k >= len(writeEntries) {
+		return entries[k].run(m, o), 1
+	}
+	var w countWriter
+	defer func() {
+		if p := recover(); p != nil {
+			res, writes = result{out: w.Bytes(), panic: p}, w.calls
+		}
+	}()
+	err := writeEntries[k].run(pollCtx, &w, m, o)
+	return result{out: w.Bytes(), err: err}, w.calls
+}
+
+// FuzzEncoder is the spec's FuzzEncoder (docs/extended-api.md §13) for
+// the options that this version has: any Options (valid or not, nil
+// included), any entry point (selected by flags), every kind of source
+// image up to 70x70 at any origin, well formed or malformed. Invalid
+// options must fail with ErrOptions before anything is written. Options
+// that resolve to jpeg.Encode's layout for the image must give
+// jpeg.Encode's bytes, errors and panics, which must be image/jpeg's
+// (C-E0); the other subsamplings the reference encoder's
+// (internal/encref).
+//
+// If prog&1 is set, the same options with Progressive and a MaxMemory
+// that (prog>>1)&3 selects (none, the store's size, a byte less, or a
+// negative one) go through the entry point too, and must panic where the
+// encode without Progressive panics and fail with its error; fail with
+// ErrMemoryLimit, and its message, if the store is larger than MaxMemory;
+// or give in exactly one Write the bytes of an empty image without
+// Progressive, or a progressive file with the segments of the file
+// without Progressive before SOF2 that image/jpeg and jpeg.Decode decode
+// to its samples inside the bounds (C-E3). Errors and panics write
+// nothing. (The codec's FuzzEncoder, in internal/jpeg, checks the
+// coefficient store too.)
 func FuzzEncoder(f *testing.F) {
-	f.Add(uint8(0), int8(0), int8(0), uint8(17), uint8(9), 75, uint8(0), uint8(0), []byte("seed"))
-	f.Add(uint8(5), int8(-3), int8(5), uint8(33), uint8(16), 100, uint8(1), uint8(3), []byte{0xff, 0, 0x80})
-	f.Add(uint8(14), int8(1), int8(-1), uint8(9), uint8(23), 1, uint8(2), uint8(0x15), []byte{1, 2, 3})
-	f.Add(uint8(19), int8(7), int8(7), uint8(1), uint8(70), 0, uint8(6), uint8(0x0a), []byte{9})
-	f.Add(uint8(22), int8(-8), int8(2), uint8(70), uint8(70), 50, uint8(4), uint8(0x22), []byte("gradient"))
-	f.Add(uint8(13), int8(0), int8(0), uint8(16), uint8(16), 90, uint8(6), uint8(4), []byte{7, 7})
-	f.Add(uint8(0x82), int8(-1), int8(3), uint8(20), uint8(11), 30, uint8(0x1b), uint8(0x65), []byte("cut"))
-	f.Add(uint8(0x87), int8(0), int8(0), uint8(9), uint8(9), 75, uint8(0x0d), uint8(0x01), []byte{0})
-	f.Add(uint8(3), int8(0), int8(0), uint8(8), uint8(8), 101, uint8(0), uint8(0), []byte{1})
-	f.Add(uint8(3), int8(0), int8(0), uint8(8), uint8(8), 0, uint8(0x85), uint8(2), []byte{1})
-	f.Fuzz(func(t *testing.T, kind uint8, x0, y0 int8, w, h uint8, q int, sub, flags uint8, pix []byte) {
+	f.Add(uint8(0), int8(0), int8(0), uint8(17), uint8(9), 75, uint8(0), uint8(0), uint8(0), []byte("seed"))
+	f.Add(uint8(5), int8(-3), int8(5), uint8(33), uint8(16), 100, uint8(1), uint8(3), uint8(1), []byte{0xff, 0, 0x80})
+	f.Add(uint8(14), int8(1), int8(-1), uint8(9), uint8(23), 1, uint8(2), uint8(0x15), uint8(3), []byte{1, 2, 3})
+	f.Add(uint8(19), int8(7), int8(7), uint8(1), uint8(70), 0, uint8(6), uint8(0x0a), uint8(5), []byte{9})
+	f.Add(uint8(22), int8(-8), int8(2), uint8(70), uint8(70), 50, uint8(4), uint8(0x22), uint8(7), []byte("gradient"))
+	f.Add(uint8(13), int8(0), int8(0), uint8(16), uint8(16), 90, uint8(6), uint8(4), uint8(1), []byte{7, 7})
+	f.Add(uint8(0x82), int8(-1), int8(3), uint8(20), uint8(11), 30, uint8(0x1b), uint8(0x65), uint8(1), []byte("cut"))
+	f.Add(uint8(0x87), int8(0), int8(0), uint8(9), uint8(9), 75, uint8(0x0d), uint8(0x01), uint8(1), []byte{0})
+	f.Add(uint8(3), int8(0), int8(0), uint8(8), uint8(8), 101, uint8(0), uint8(0), uint8(1), []byte{1})
+	f.Add(uint8(3), int8(0), int8(0), uint8(8), uint8(8), 0, uint8(0x85), uint8(2), uint8(0), []byte{1})
+	f.Add(uint8(9), int8(-2), int8(0), uint8(0), uint8(5), 40, uint8(3), uint8(4), uint8(5), []byte{3})
+	f.Add(uint8(24), int8(3), int8(1), uint8(31), uint8(70), 100, uint8(5), uint8(0x13), uint8(1), []byte("progressive"))
+	f.Fuzz(func(t *testing.T, kind uint8, x0, y0 int8, w, h uint8, q int, sub, flags, prog uint8, pix []byte) {
 		if len(pix) == 0 {
 			pix = []byte{0}
 		}
@@ -166,5 +199,65 @@ func FuzzEncoder(f *testing.F) {
 		if d := diff(got, want); d != "" {
 			t.Fatalf("%s: %s", name, d)
 		}
+		if prog&1 != 0 {
+			fuzzProgressive(t, m, o, int(flags&7)%len(entries), prog, pix[0], want)
+		}
 	})
+}
+
+// fuzzProgressive is FuzzEncoder's check of the k-th entry point with
+// Progressive and the options o (nil: none), given the outcome want of the
+// encode without Progressive.
+func fuzzProgressive(t *testing.T, m image.Image, o *jpegenc.Options, k int, prog, b byte, want result) {
+	var po jpegenc.Options
+	if o != nil {
+		po = *o
+	}
+	po.Progressive = true
+	size := int64(0)
+	if want.panic == nil && want.err == nil {
+		size = storeSize(m, po.Subsampling)
+	}
+	switch (prog >> 1) & 3 {
+	case 1:
+		po.MaxMemory = size
+	case 2:
+		po.MaxMemory = size - 1
+	case 3:
+		po.MaxMemory = -1 - int64(b)
+	}
+	name := fmt.Sprintf("%T %v %+v %s", m, m.Bounds(), po, entries[k].name)
+	got, writes := progRun(k, m, &po)
+	switch {
+	case po.MaxMemory < 0:
+		if got.panic != nil || !errors.Is(got.err, jpegenc.ErrOptions) || len(got.out) > 0 || writes > 0 && k < len(writeEntries) {
+			t.Fatalf("%s: %v, panic %v, %d bytes; want ErrOptions", name, got.err, got.panic, len(got.out))
+		}
+	case want.panic != nil:
+		if got.panic == nil {
+			t.Fatalf("%s: %v, %d bytes; want a panic as without Progressive: %v", name, got.err, len(got.out), want.panic)
+		}
+	case want.err != nil:
+		if got.panic != nil || !sameError(got.err, want.err) || len(got.out) > 0 {
+			t.Fatalf("%s: %v, panic %v, %d bytes; want %v", name, got.err, got.panic, len(got.out), want.err)
+		}
+	case po.MaxMemory > 0 && size > po.MaxMemory:
+		msg := fmt.Sprintf("jpegenc: coefficient store exceeds MaxMemory (%d > %d)", size, po.MaxMemory)
+		if got.panic != nil || !errors.Is(got.err, jpegenc.ErrMemoryLimit) || got.err.Error() != msg || len(got.out) > 0 {
+			t.Fatalf("%s: %v, panic %v, %d bytes; want %q", name, got.err, got.panic, len(got.out), msg)
+		}
+	case got.err != nil || got.panic != nil || writes != 1:
+		t.Fatalf("%s: %v, panic %v, %d Writes", name, got.err, got.panic, writes)
+	case m.Bounds().Empty():
+		if !bytes.Equal(got.out, want.out) {
+			t.Fatalf("%s: an empty image, not the file without Progressive", name)
+		}
+	default:
+		if _, err := checkProgressive(want.out, got.out); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if (got.err != nil || got.panic != nil) && k < len(writeEntries) && writes > 0 {
+		t.Fatalf("%s: %d Writes on error or panic", name, writes)
+	}
 }
