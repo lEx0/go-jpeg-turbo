@@ -194,6 +194,12 @@ func XAppendProgressive(ctx XContext, dst []byte, m image.Image, o *XEncOptions,
 	if p != nil {
 		maxMemory, alloc = p.MaxMemory, p.Store
 	}
+	// The store's size is checked before the pooled state is taken, so
+	// that an encode that fails it allocates nothing but its error (and
+	// xStoreOpen checks it again).
+	if _, err := xStoreLimit(m.Bounds(), l, maxMemory); err != nil {
+		return dst, err
+	}
 	x := xGetProg()
 	out, err := xProgEncode(x, ctx, dst, m, q, l, core, maxMemory, alloc)
 	xPutProg(x)

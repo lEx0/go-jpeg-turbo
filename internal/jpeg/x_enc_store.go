@@ -211,19 +211,31 @@ func errTooLargeToEncode() error {
 	return errors.New("jpeg: image is too large to encode")
 }
 
-// xStoreOpen sets the geometry of st for an encode of an image with bounds
-// b in layout l and takes its buffers from alloc (nil: make). It checks
-// the size first (xStoreSize) and, if maxMemory > 0, compares it with
-// maxMemory: a store larger than that is an *XEncMemoryError, and a size
-// equal to it passes. On error nothing is allocated and st is empty.
-func xStoreOpen(st *xEncStore, b image.Rectangle, l xEncLayout, maxMemory int64, alloc XStoreAlloc) error {
-	*st = xEncStore{}
+// xStoreLimit returns the size of the store of an encode of an image with
+// bounds b in layout l (xStoreSize, with its errors) and, if maxMemory > 0,
+// compares it with maxMemory: a store larger than that is an
+// *XEncMemoryError, and a size equal to it passes. It allocates nothing
+// but the error.
+func xStoreLimit(b image.Rectangle, l xEncLayout, maxMemory int64) (int64, error) {
 	size, err := xStoreSize(b, l)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if maxMemory > 0 && size > maxMemory {
-		return &XEncMemoryError{Size: size, Max: maxMemory}
+		return 0, &XEncMemoryError{Size: size, Max: maxMemory}
+	}
+	return size, nil
+}
+
+// xStoreOpen sets the geometry of st for an encode of an image with bounds
+// b in layout l and takes its buffers from alloc (nil: make). It checks
+// the size first, against maxMemory (xStoreLimit). On error nothing is
+// allocated and st is empty.
+func xStoreOpen(st *xEncStore, b image.Rectangle, l xEncLayout, maxMemory int64, alloc XStoreAlloc) error {
+	*st = xEncStore{}
+	size, err := xStoreLimit(b, l, maxMemory)
+	if err != nil {
+		return err
 	}
 	if size == 0 {
 		return nil
