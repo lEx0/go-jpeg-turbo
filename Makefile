@@ -99,10 +99,12 @@ bench-compare:
 # same for the serial kernel of the extended decoder. The other targets
 # of the extended API: FuzzXBands (the final pass in bands against the
 # core pass), FuzzEncoder (the extended encoder against jpeg.Encode and a
-# reference encoder), and the public API's, jpegdec:FuzzDecoder (against
-# jpeg.Decode) and jpegenc:FuzzEncoder (against jpeg.Encode).
+# reference encoder), FuzzStoreReplay (the coefficient store of the
+# progressive encoder against the sequential encode), and the public
+# API's, jpegdec:FuzzDecoder (against jpeg.Decode) and jpegenc:FuzzEncoder
+# (against jpeg.Encode).
 FUZZ ?= FuzzCompatDecode FuzzDecCompatFast FuzzCompatEncode FuzzLevelKernels FuzzDecProgGen \
-	FuzzXProgGen FuzzXBands FuzzEncoder \
+	FuzzXProgGen FuzzXBands FuzzEncoder FuzzStoreReplay \
 	jpegdec:FuzzDecoder jpegenc:FuzzEncoder
 FUZZTIME ?= 60s
 FUZZFLAGS ?=
