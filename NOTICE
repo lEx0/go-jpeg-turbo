@@ -119,12 +119,23 @@ original files carry:
    For conditions of distribution and use, see the accompanying README.ijg
    file.
 
+x_enc_huffgen.go, x_enc_prog.go and x_enc_markers.go are linked into the
+programs that import package jpegenc, whose Options.Progressive runs them,
+and into none that imports only package jpeg (make gates checks that no
+extended code is). Under condition (2) below, the documentation of such a
+program distributed as executable code only must state that "this software
+is based in part on the work of the Independent JPEG Group":
+
 This software is based in part on the work of the Independent JPEG Group.
 
-That code is distributed under the IJG License, which libjpeg-turbo applies
-to the libjpeg API library, including any code inherited from libjpeg and
-any modifications to that code. README.ijg, libjpeg-turbo 3.2.0's copy of
-the IJG README, is included unaltered in the root of this repository. The
+That code is distributed under the IJG License. libjpeg-turbo's LICENSE.md
+applies it to "the libjpeg API library and associated programs, including
+any code inherited from libjpeg and any modifications to that code", which
+is all that the files above follow: libjpeg-turbo's other license, the
+Modified (3-clause) BSD License, covers the TurboJPEG API library and
+associated programs, libspng and the build/test system, which this module
+neither uses nor follows. README.ijg, libjpeg-turbo 3.2.0's copy of the
+IJG README, is included unaltered in the root of this repository. The
 "In legalese" part of its LEGAL ISSUES section reads:
 
 The authors make NO WARRANTY or representation, either express or implied,
@@ -161,3 +172,9 @@ software".
 We specifically permit and encourage the use of this software as the basis of
 commercial products, provided that all warranty or liability claims are
 assumed by the product vendor.
+
+README.ijg, the IJG License text above and the LICENSE.md text quoted
+above are libjpeg-turbo 3.2.0's, as Homebrew's jpeg-turbo 3.2.0 package
+installs them (share/doc/libjpeg-turbo/README.ijg and LICENSE.md): the
+README.ijg of this repository is a byte-for-byte copy of the installed one,
+and the IJG License text above an unaltered excerpt of it.
