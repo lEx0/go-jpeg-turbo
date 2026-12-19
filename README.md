@@ -1054,7 +1054,9 @@ against the core's), `FuzzXBands` (the final pass in bands), `FuzzEncoder`
 `FuzzStoreReplay` (the coefficient store of the progressive encoder,
 replayed against the sequential encode), `FuzzHuffGen` (the progressive
 encoder's Huffman tables against `internal/ljref`'s port of
-libjpeg-turbo's generator), `jpegdec`'s `FuzzDecoder` (against
+libjpeg-turbo's generator), `FuzzProgScript` (the progressive encoder's
+coders on filled and crafted stores with random scan scripts, against both
+decoders and `internal/ljref`), `jpegdec`'s `FuzzDecoder` (against
 `jpeg.Decode`) and `jpegenc`'s `FuzzEncoder` (against `jpeg.Encode`).
 `make fuzz FUZZ=FuzzCompatDecode FUZZTIME=10m` runs one of them longer
 (`FUZZ=jpegdec:FuzzDecoder` names one outside `internal/jpeg`), and
@@ -1078,14 +1080,16 @@ restores it).
 [`testdata/jpegenc/golden.txt`](testdata/jpegenc/golden.txt) pins the
 SHA-256 and length of the bytes from SOF2 to EOI that libjpeg-turbo 3.2's
 `jpegtran -copy none -progressive` writes for `jpeg.Encode`'s file, which
-the planned progressive encoder must write too
-([docs/extended-api.md](docs/extended-api.md)).
+the progressive encoder of `internal/jpeg` (not yet in `jpegenc`) writes
+too ([docs/extended-api.md](docs/extended-api.md)).
 `go run ./_tools/progoracle -jpegtran /path/to/jpegtran` regenerates it,
 and the debug files and `tables.txt` beside it, byte for byte; it refuses
 any other libjpeg-turbo release. CI never runs `jpegtran`: set
 `JPEGTURBO_JPEGTRAN=/path/to/jpegtran` to run the live tests of
-`internal/encoracle` and `internal/ljref` as well (they skip with any
-other release than 3.2.x).
+`internal/encoracle`, `internal/ljref` and `internal/jpeg` as well (they
+skip with any other release than 3.2.x); those of `internal/jpeg` hold the
+progressive encoder against `jpegtran -progressive` on about 1700 more
+images and against `jpegtran -scans` with random scan scripts.
 
 ### CI
 
