@@ -808,6 +808,7 @@ The user accepted the recommendations of Q1–Q8 (Q1–Q6 and Q8 as written), wi
 - **Q2:** D1–D3 and the encoder go ahead; PD2 starts only after the user has read the patent claims and cleared it.
 - **Q9:** phase 0 is accepted with G2 waived for code placement, and every later performance claim uses the layout-noise control.
 - **Release:** phase 1 and PE1 ship in one pull request.
+- **Fuzzing for that pull request (2026-12-20):** each fuzz target that phase 1 or PE1 touched runs 30 minutes, not an hour: FuzzXProgGen, FuzzXBands, FuzzEncoder, FuzzStoreReplay, FuzzHuffGen and FuzzProgScript in internal/jpeg, FuzzDecoder in jpegdec and FuzzEncoder in jpegenc.
 
 ### Phase 1 deviations (review of 2026-12-17)
 
