@@ -51,3 +51,23 @@ func (storeAlloc) PutStore(coefs [][64]int16, nzs []uint64) {
 	storeCoefs.Put(coefs)
 	storeNZs.Put(nzs)
 }
+
+// fileBufs holds the buffers in which progressive encodes build their
+// files (XEncodeProgressive and XAppendProgressive write the whole file
+// into one buffer before it goes to w or dst), under the same budget as
+// the stores. Get returns the buffer put back last, whatever its size: a
+// file that does not fit grows it, and the larger buffer is put back.
+var fileBufs bufpool.List[[]byte]
+
+// getFileBuf returns a pooled buffer of length 0, or nil.
+func getFileBuf() []byte {
+	b, _ := fileBufs.Get(nil)
+	return b
+}
+
+// putFileBuf gives b back to fileBufs; it must not be used afterwards.
+func putFileBuf(b []byte) {
+	if cap(b) > 0 {
+		fileBufs.Put(b[:0], int64(cap(b)))
+	}
+}

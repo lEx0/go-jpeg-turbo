@@ -74,6 +74,9 @@ func TestOptions(t *testing.T) {
 		{jpegenc.Options{Subsampling: jpegenc.SubsamplingSource + 1}, "jpegenc: invalid options: Subsampling 7 is not one of the Subsampling constants"},
 		{jpegenc.Options{Subsampling: 255, UseThreads: true}, "Subsampling 255"},
 		{jpegenc.Options{Quality: 1000, Subsampling: 200}, "Quality 1000"},
+		{jpegenc.Options{MaxMemory: -1}, "jpegenc: invalid options: MaxMemory -1 is negative"},
+		{jpegenc.Options{Progressive: true, MaxMemory: math.MinInt64}, "MaxMemory -9223372036854775808 is negative"},
+		{jpegenc.Options{Subsampling: 9, Progressive: true, MaxMemory: -2}, "Subsampling 9"},
 	} {
 		check := func(name string, err error) {
 			t.Helper()
@@ -303,9 +306,9 @@ func TestEncodeContext(t *testing.T) {
 	}
 }
 
-// TestRelease checks what Release does to later calls: ErrReleased, no
-// Write, dst returned; and that it is idempotent and nil-safe, and that a
-// zero Encoder is a released one.
+// TestRelease checks what Release does to later calls, with and without
+// Progressive: ErrReleased, no Write, dst returned; and that it is
+// idempotent and nil-safe, and that a zero Encoder is a released one.
 func TestRelease(t *testing.T) {
 	var nilEnc *jpegenc.Encoder
 	nilEnc.Release()
@@ -319,8 +322,16 @@ func TestRelease(t *testing.T) {
 	}
 	e.Release()
 	e.Release()
+	ep, err := jpegenc.NewEncoder(m, &jpegenc.Options{Progressive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ep.Append(nil); err != nil {
+		t.Fatal(err)
+	}
+	ep.Release()
 	var zero jpegenc.Encoder
-	for _, e := range []*jpegenc.Encoder{e, &zero} {
+	for _, e := range []*jpegenc.Encoder{e, ep, &zero} {
 		var w countWriter
 		if err := e.Encode(&w); err != jpegenc.ErrReleased {
 			t.Errorf("Encode: %v", err)
@@ -385,17 +396,23 @@ func (m *blockImage) At(x, y int) color.Color {
 
 // TestReleaseWaits checks that Release waits for the calls in progress,
 // which complete normally, blocked in a Write (Encode) or in reading the
-// image (Append).
+// image (Append), with and without Progressive.
 func TestReleaseWaits(t *testing.T) {
 	src := makerNamed("NRGBA").make(image.Rect(0, 0, 64, 48), noise(9, false))
-	want := entries[0].run(wrapped{src}, nil).out
+	for _, o := range []*jpegenc.Options{nil, {Progressive: true}} {
+		testReleaseWaits(t, src, o)
+	}
+}
+
+func testReleaseWaits(t *testing.T, src image.Image, o *jpegenc.Options) {
+	want := entries[0].run(wrapped{src}, o).out
 	for _, appendCall := range []bool{false, true} {
 		entered, unblock := make(chan struct{}), make(chan struct{})
 		var m image.Image = wrapped{src}
 		if appendCall {
 			m = &blockImage{Image: src, entered: entered, unblock: unblock}
 		}
-		e, err := jpegenc.NewEncoder(m, nil)
+		e, err := jpegenc.NewEncoder(m, o)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -448,11 +465,17 @@ func (w *reentrantWriter) Write(p []byte) (int, error) {
 // Encoder (here from w's Write): they encode the whole file until Release
 // begins, and then return ErrReleased at once instead of waiting for
 // Release, which waits for the outer call; the outer call completes, and
-// then Release returns.
+// then Release returns. With and without Progressive.
 func TestReleaseReentrant(t *testing.T) {
 	m := makerNamed("RGBA").make(image.Rect(0, 0, 40, 30), noise(11, false))
-	want := entries[0].run(m, nil).out
-	e, err := jpegenc.NewEncoder(m, nil)
+	for _, o := range []*jpegenc.Options{nil, {Progressive: true}} {
+		testReleaseReentrant(t, m, o)
+	}
+}
+
+func testReleaseReentrant(t *testing.T, m image.Image, o *jpegenc.Options) {
+	want := entries[0].run(m, o).out
+	e, err := jpegenc.NewEncoder(m, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -501,12 +524,13 @@ func TestReleaseReentrant(t *testing.T) {
 // TestReleaseConcurrent runs every method on one Encoder from several
 // goroutines while others release it: every call returns the whole file
 // or ErrReleased, and none succeeds after one has returned ErrReleased on
-// the same goroutine. Run it with -race.
+// the same goroutine; Progressive in every other round. Run it with
+// -race.
 func TestReleaseConcurrent(t *testing.T) {
 	m := makerNamed("RGBA").make(image.Rect(0, 0, 64, 48), noise(10, false))
-	o := &jpegenc.Options{Quality: 85, Subsampling: jpegenc.Subsampling444}
-	want := entries[0].run(m, o).out
 	for round := 0; round < 4; round++ {
+		o := &jpegenc.Options{Quality: 85, Subsampling: jpegenc.Subsampling444, Progressive: round%2 == 1}
+		want := entries[0].run(m, o).out
 		e, err := jpegenc.NewEncoder(m, o)
 		if err != nil {
 			t.Fatal(err)
@@ -568,13 +592,23 @@ func TestReleaseConcurrent(t *testing.T) {
 }
 
 // TestReleaseDropsSource checks that an Encoder keeps its image until
-// Release, and not after.
+// Release, and not after, also once it has encoded with Progressive (the
+// pooled state of the progressive encodes does not keep it).
 func TestReleaseDropsSource(t *testing.T) {
+	for _, o := range []*jpegenc.Options{nil, {Progressive: true}} {
+		testReleaseDropsSource(t, o)
+	}
+}
+
+func testReleaseDropsSource(t *testing.T, o *jpegenc.Options) {
 	m := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	collected := make(chan struct{})
 	runtime.AddCleanup(m, func(ch chan struct{}) { close(ch) }, collected)
-	e, err := jpegenc.NewEncoder(m, nil)
+	e, err := jpegenc.NewEncoder(m, o)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Encode(io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	m = nil

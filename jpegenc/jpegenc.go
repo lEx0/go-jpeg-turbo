@@ -38,18 +38,32 @@
 // tables of Annex K.3), the factors in the SOF and SOS segments, and the
 // chroma of each MCU averaged with image/jpeg's rounding.
 //
+// Options.Progressive writes a progressive file instead (SOF2, with
+// libjpeg's default scan script and a Huffman table optimised for each
+// scan) of the same quantized coefficients: from its SOF2 marker to its
+// end, the file is byte for byte what libjpeg-turbo 3.2.0's
+// jpegtran -copy none -progressive makes of the file that the same
+// options without Progressive write, and the segments before the SOF2
+// marker are that file's. A decoder gives the same samples for both files
+// inside the image's bounds.
+//
 // jpeg.Encode here is that of this module's package jpeg
 // (github.com/lEx0/go-jpeg-turbo/jpeg), whose encoder, with its SIMD
 // kernels, this package uses; a program that imports only package jpeg
 // links none of this package's code. The scratch memory of the encodes is
 // pooled: once it is warm, an encode allocates nothing but the error it
 // may return and, in Append, the growth of a dst too short for the file.
+// A progressive encode takes its coefficient store and the buffer in
+// which it builds the file from pools that share a budget of retained
+// memory with package jpegdec's (256 MiB by default, 64 MiB on 32-bit
+// platforms, or an eighth of the Go memory limit when that is lower): the
+// next encode allocates again what the budget could not keep.
 // NewEncoder allocates the Encoder.
 //
 // The package is experimental until v0.3.0 of this module: its API may
-// change in a minor release before then. Progressive encoding, optimised
-// Huffman tables, restart intervals and metadata are planned and not here
-// yet.
+// change in a minor release before then. Optimised Huffman tables for
+// sequential files, restart intervals and metadata are planned and not
+// here yet.
 package jpegenc
 
 import (
@@ -104,8 +118,41 @@ type Options struct {
 	// UseThreads lets an encode borrow helper goroutines from a budget
 	// that this package shares with package jpegdec, without changing the
 	// bytes it writes. This version has no threaded encoder yet: every
-	// encode runs on the calling goroutine and UseThreads has no effect.
+	// encode, progressive or not, runs on the calling goroutine and
+	// UseThreads has no effect.
 	UseThreads bool
+
+	// Progressive writes a progressive JPEG (SOF2) with libjpeg's default
+	// scan script (jpeg_simple_progression: 10 scans for three components,
+	// 6 for one) and a Huffman table optimised for every scan (the
+	// standard tables cannot code progressive EOB runs). The quantized
+	// coefficients are those of the encode without Progressive, so a
+	// decoder gives the same samples everywhere inside the bounds (MCU
+	// padding outside them may differ). From the SOF2 marker to EOI the
+	// bytes equal what libjpeg-turbo 3.2.0's
+	// jpegtran -copy none -progressive writes for that encode, and the
+	// segments before the SOF2 marker are that encode's. The whole image's
+	// coefficients are held while encoding (about 2.1 bytes per pixel for
+	// gray, 3.2 for 4:2:0, 4.3 for 4:2:2 and 4:4:0, 6.4 for 4:4:4; pooled;
+	// see MaxMemory), and the file is written with one Write once
+	// complete. An image with empty bounds is written as without
+	// Progressive (a progressive stream would need empty Huffman tables,
+	// which decoders reject). Progressive files are larger than optimised
+	// sequential ones at very low quality and for very small images.
+	Progressive bool
+
+	// MaxMemory bounds the coefficient store of a progressive encode, in
+	// bytes; 0 means no limit, and a negative value fails NewEncoder,
+	// Encode and EncodeContext. The store takes 136 bytes per 8x8 block of
+	// every component, over whole MCUs (16x16 pixels for 4:2:0, 16x8 for
+	// 4:2:2, 8x16 for 4:4:0, 8x8 for gray and 4:4:4). A store larger
+	// than MaxMemory fails the encode with an error that matches
+	// ErrMemoryLimit (errors.Is) and gives the store's size, before the
+	// store is allocated, the image read or anything written; a size equal
+	// to MaxMemory passes. Encodes without Progressive hold a strip of
+	// rows of the image at a time, not its coefficients, and ignore
+	// MaxMemory.
+	MaxMemory int64
 }
 
 var (
@@ -116,6 +163,10 @@ var (
 	// ErrReleased is returned by the methods of an Encoder called once
 	// its Release has begun, and by those of a zero Encoder.
 	ErrReleased = errors.New("jpegenc: Encode called after Release")
+	// ErrMemoryLimit is wrapped by the error of a progressive encode
+	// whose coefficient store would exceed Options.MaxMemory; its message
+	// adds the store's size and the limit (test with errors.Is).
+	ErrMemoryLimit = errors.New("jpegenc: coefficient store exceeds MaxMemory")
 )
 
 // needContext panics if ctx is nil, with a message that says so, rather
@@ -132,35 +183,95 @@ func needContext(ctx context.Context) {
 // 65536 or more.
 var errTooLarge = errors.New("jpeg: image is too large to encode")
 
-// options validates o and returns the codec's options.
-func options(o *Options) (core.XEncOptions, error) {
+// config is what the encodes need of valid Options: the codec's options
+// and, with progressive, those of its progressive encoder.
+type config struct {
+	xo          core.XEncOptions
+	progressive bool
+	// po holds MaxMemory and the pooled allocator of the stores.
+	po core.XProgOptions
+}
+
+// options validates o and returns the configuration of its encodes.
+func options(o *Options) (config, error) {
 	if o == nil {
-		return core.XEncOptions{}, nil
+		return config{}, nil
 	}
 	if o.Quality < 0 || o.Quality > 100 {
-		return core.XEncOptions{}, fmt.Errorf("%w: Quality %d is not 0 (the default) or in [1, 100]", ErrOptions, o.Quality)
+		return config{}, fmt.Errorf("%w: Quality %d is not 0 (the default) or in [1, 100]", ErrOptions, o.Quality)
 	}
 	if o.Subsampling > SubsamplingSource {
-		return core.XEncOptions{}, fmt.Errorf("%w: Subsampling %d is not one of the Subsampling constants", ErrOptions, o.Subsampling)
+		return config{}, fmt.Errorf("%w: Subsampling %d is not one of the Subsampling constants", ErrOptions, o.Subsampling)
+	}
+	if o.MaxMemory < 0 {
+		return config{}, fmt.Errorf("%w: MaxMemory %d is negative", ErrOptions, o.MaxMemory)
 	}
 	// The constants have the values of internal/jpeg's
 	// (TestSubsamplingValues).
-	return core.XEncOptions{Quality: o.Quality, Subsampling: core.XSubsampling(o.Subsampling)}, nil
+	c := config{xo: core.XEncOptions{Quality: o.Quality, Subsampling: core.XSubsampling(o.Subsampling)}}
+	if o.Progressive {
+		c.progressive = true
+		c.po = core.XProgOptions{MaxMemory: o.MaxMemory, Store: storeAlloc{}}
+	}
+	return c, nil
 }
 
 // check validates src and options as NewEncoder does.
-func check(src image.Image, o *Options) (core.XEncOptions, error) {
-	xo, err := options(o)
+func check(src image.Image, o *Options) (config, error) {
+	c, err := options(o)
 	if err != nil {
-		return xo, err
+		return c, err
 	}
 	if src == nil {
-		return xo, errors.New("jpegenc: nil image")
+		return c, errors.New("jpegenc: nil image")
 	}
 	if b := src.Bounds(); b.Dx() >= 1<<16 || b.Dy() >= 1<<16 {
-		return xo, errTooLarge
+		return c, errTooLarge
 	}
-	return xo, nil
+	return c, nil
+}
+
+// encode writes src to w with c, as Encoder.EncodeContext documents. A
+// progressive encode builds the file in a pooled buffer, which
+// XEncodeProgressive writes with one Write.
+func encode(ctx context.Context, w io.Writer, src image.Image, c *config) error {
+	if !c.progressive {
+		return core.XEncode(ctx, w, src, &c.xo)
+	}
+	buf, err := core.XEncodeProgressive(ctx, w, getFileBuf(), src, &c.xo, &c.po)
+	putFileBuf(buf)
+	return progError(err)
+}
+
+// appendTo appends the file of src with c to dst, as Encoder.AppendContext
+// documents. A progressive encode builds the file in a pooled buffer and
+// copies it to dst, rather than building it in dst's spare capacity: its
+// coders keep a reserve of free bytes while they write, so a file that
+// fits in cap(dst) could still have needed a larger array; and dst's
+// spare capacity is not written on error.
+func appendTo(ctx context.Context, dst []byte, src image.Image, c *config) ([]byte, error) {
+	if !c.progressive {
+		return core.XAppend(ctx, dst, src, &c.xo)
+	}
+	buf := getFileBuf()
+	file, err := core.XAppendProgressive(ctx, buf[:0], src, &c.xo, &c.po)
+	if err != nil {
+		putFileBuf(buf)
+		return dst, progError(err)
+	}
+	dst = append(dst, file...)
+	putFileBuf(file)
+	return dst, nil
+}
+
+// progError returns err as the progressive encodes return it: the codec's
+// *XEncMemoryError as an error that wraps ErrMemoryLimit, with the same
+// message, any other error unchanged.
+func progError(err error) error {
+	if e, ok := err.(*core.XEncMemoryError); ok {
+		return fmt.Errorf("%w (%d > %d)", ErrMemoryLimit, e.Size, e.Max)
+	}
+	return err
 }
 
 // Encoder encodes an image with a set of options, as many times as
@@ -182,7 +293,7 @@ type Encoder struct {
 	// (and in a zero Encoder).
 	released bool
 	src      image.Image
-	o        core.XEncOptions
+	c        config
 }
 
 // NewEncoder returns an Encoder of src with options (nil for the zero
@@ -190,11 +301,11 @@ type Encoder struct {
 // if options are invalid; if src is nil; and, with jpeg.Encode's error,
 // if src is 65536 pixels wide or high or more.
 func NewEncoder(src image.Image, options *Options) (*Encoder, error) {
-	o, err := check(src, options)
+	c, err := check(src, options)
 	if err != nil {
 		return nil, err
 	}
-	e := &Encoder{src: src, o: o}
+	e := &Encoder{src: src, c: c}
 	e.idle.L = &e.mu
 	return e, nil
 }
@@ -231,21 +342,29 @@ func (e *Encoder) end() {
 	e.mu.Unlock()
 }
 
-// Encode writes the image to w as a JPEG file. The number and the sizes of
-// the Writes are unspecified, and on error w may hold a prefix of the
-// file. A w that has Flush and WriteByte methods, as a *bufio.Writer has,
-// is flushed at the end, as jpeg.Encode flushes it.
+// Encode writes the image to w as a JPEG file. Without Progressive the
+// number and the sizes of the Writes are unspecified, and on error w may
+// hold a prefix of the file. With Progressive the file is built in memory
+// and w receives exactly one Write, issued only after the whole file is
+// built, so an error before that point writes nothing (that Write may
+// itself fail after a partial write; one that writes less than the file
+// without an error makes Encode return io.ErrShortWrite). A w that has
+// Flush and WriteByte methods, as a *bufio.Writer has, is flushed at the
+// end, as jpeg.Encode flushes it.
 func (e *Encoder) Encode(w io.Writer) error {
 	return e.EncodeContext(context.Background(), w)
 }
 
 // EncodeContext is Encode, but gives up when ctx is done: after the check
 // for ErrReleased, it checks ctx before it writes anything and then at
-// least once per strip of 8 or 16 rows of pixels, and once it observes
-// the cancellation it returns ctx.Err(), unwrapped, without writing more
-// (w may hold a prefix of the file, and a buffered w is not flushed). A
-// ctx whose Done method returns nil (context.Background, for example) is
-// never checked. ctx must be non-nil: EncodeContext panics on a nil ctx.
+// least once per strip of 8 or 16 rows of pixels (with Progressive, also
+// at the start of each scan and every 64 rows of blocks or MCUs of each
+// pass over a scan), and once it observes the cancellation it returns
+// ctx.Err(), unwrapped, without writing more: without Progressive w may
+// hold a prefix of the file, and a buffered w is not flushed; with
+// Progressive nothing has been written. A ctx whose Done method returns
+// nil (context.Background, for example) is never checked. ctx must be
+// non-nil: EncodeContext panics on a nil ctx.
 func (e *Encoder) EncodeContext(ctx context.Context, w io.Writer) error {
 	needContext(ctx)
 	src := e.begin()
@@ -253,14 +372,16 @@ func (e *Encoder) EncodeContext(ctx context.Context, w io.Writer) error {
 		return ErrReleased
 	}
 	defer e.end()
-	return core.XEncode(ctx, w, src, &e.o)
+	return encode(ctx, w, src, &e.c)
 }
 
 // Append appends the bytes that Encode writes to dst and returns the
 // extended slice. Apart from the pooled scratch memory of an encode, it
 // allocates only if cap(dst) is too short for the file, and then grows
-// the slice as append does. On error it returns dst itself, but the bytes
-// of dst's spare capacity, past len(dst), may have been overwritten.
+// the slice as append does. On error it returns dst itself, but without
+// Progressive the bytes of dst's spare capacity, past len(dst), may have
+// been overwritten. With Progressive the file is built in a pooled buffer
+// and copied to dst once complete, so an error leaves them unchanged.
 func (e *Encoder) Append(dst []byte) ([]byte, error) {
 	return e.AppendContext(context.Background(), dst)
 }
@@ -274,7 +395,7 @@ func (e *Encoder) AppendContext(ctx context.Context, dst []byte) ([]byte, error)
 		return dst, ErrReleased
 	}
 	defer e.end()
-	return core.XAppend(ctx, dst, src, &e.o)
+	return appendTo(ctx, dst, src, &e.c)
 }
 
 // Release waits for the calls in progress on other goroutines to return,
@@ -310,9 +431,9 @@ func Encode(w io.Writer, src image.Image, options *Options) error {
 // ctx. ctx must be non-nil: EncodeContext panics on a nil ctx.
 func EncodeContext(ctx context.Context, w io.Writer, src image.Image, options *Options) error {
 	needContext(ctx)
-	o, err := check(src, options)
+	c, err := check(src, options)
 	if err != nil {
 		return err
 	}
-	return core.XEncode(ctx, w, src, &o)
+	return encode(ctx, w, src, &c)
 }

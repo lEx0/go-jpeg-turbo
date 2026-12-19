@@ -115,6 +115,49 @@ func ExampleSubsampling() {
 	// YCbCrSubsampleRatio422 -> YCbCrSubsampleRatio422
 }
 
+// Progressive writes a progressive file (SOF2) of the coefficients of
+// the sequential encode, so a decoder gives the same pixels; its Huffman
+// tables are optimised for each scan, which makes this file smaller.
+// MaxMemory bounds the coefficients held while encoding: here 104448
+// bytes, 136 per block of 128 MCUs of 6 blocks each.
+func ExampleOptions_progressive() {
+	img := exampleImage()
+
+	var seq, prog bytes.Buffer
+	if err := jpegenc.Encode(&seq, img, &jpegenc.Options{Quality: 90}); err != nil {
+		log.Fatal(err)
+	}
+	if err := jpegenc.Encode(&prog, img, &jpegenc.Options{Quality: 90, Progressive: true}); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(seq.Len(), "bytes sequential,", prog.Len(), "bytes progressive")
+
+	a, err := jpeg.Decode(&seq)
+	if err != nil {
+		log.Fatal(err)
+	}
+	b, err := jpeg.Decode(&prog)
+	if err != nil {
+		log.Fatal(err)
+	}
+	same := true
+	for y := range 128 {
+		for x := range 256 {
+			same = same && a.At(x, y) == b.At(x, y)
+		}
+	}
+	fmt.Println("same pixels:", same)
+
+	err = jpegenc.Encode(&prog, img, &jpegenc.Options{Quality: 90, Progressive: true, MaxMemory: 100 << 10})
+	fmt.Println(errors.Is(err, jpegenc.ErrMemoryLimit))
+	fmt.Println(err)
+	// Output:
+	// 3374 bytes sequential, 2490 bytes progressive
+	// same pixels: true
+	// true
+	// jpegenc: coefficient store exceeds MaxMemory (104448 > 102400)
+}
+
 // An Encoder keeps its image and options for repeated encodes. It reads
 // the image in place, so an encode after a change to the image writes the
 // new pixels. Append reuses the buffer it is given when the file fits in
