@@ -157,7 +157,8 @@ type Options struct {
 	// very small images.
 	//
 	// The image is read as without Progressive, in the same order, with
-	// the same panics, and the errors are the same, but for three cases.
+	// the same panics, and the errors that do not come from w or ctx are
+	// the same, but for three cases.
 	// A store larger than MaxMemory fails (ErrMemoryLimit). On 32-bit
 	// platforms a store larger than the largest int cannot be held: unless
 	// MaxMemory fails it first, the encode fails with jpeg.Encode's error
