@@ -23,12 +23,13 @@ package registertest
 
 // The "jpeg" format registration of package jpeg, as a program that
 // switched from image/jpeg with a blank import uses it. The tests of
-// package jpeg cannot check it: their binary links image/jpeg too (they
-// compare with it), image/jpeg's init runs first because package jpeg's
-// tests depend on it, and image.Decode then finds image/jpeg's decoder
-// whatever package jpeg registers. This test binary links package jpeg
-// and not image/jpeg, so image.Decode can only reach package jpeg's
-// decoder.
+// package jpeg cannot check it: their binary links image/jpeg too
+// (example_test.go compares with it), both packages register "jpeg", and
+// image.Decode uses whichever registered first. The decoder itself is in
+// internal/jpeg, which does not register it (checked by
+// internal/jpeg/internal/noregistertest). This test binary links package
+// jpeg and not image/jpeg, so image.Decode can only reach the decoder
+// that package jpeg registers.
 //
 // Linking image/jpeg as well would not make the registration tests fail:
 // Go initializes packages that do not depend on each other in the order

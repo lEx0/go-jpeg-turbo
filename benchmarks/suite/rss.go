@@ -41,13 +41,15 @@ import (
 // Modes:
 //   - dec12: one Decode of the generated 12 MP JPEG (420q90_4000x3000)
 //     from memory;
+//   - decprog12: one Decode of its progressive transcode
+//     (420q90prog_4000x3000, ProgRSSFile) from memory, which gen.sh makes;
 //   - enc12: one Encode of the generated 12 MP *image.RGBA
 //     (RGBA_4000x3000) at quality -q into a writer that only counts;
 //   - gen: make the generated inputs if needed (see Generate) and print
 //     their sizes and SHA-256 sums, for run.sh's env.txt;
 //   - info: print Codec.Describe.
 func RSSMain(c Codec) {
-	mode := flag.String("mode", "", "dec12, enc12, gen or info")
+	mode := flag.String("mode", "", "dec12, decprog12, enc12, gen or info")
 	quality := flag.Int("q", 90, "enc12: Options.Quality")
 	flag.Parse()
 
@@ -82,6 +84,15 @@ func RSSMain(c Codec) {
 		return
 	case "dec12":
 		data, err := Photo12JPEG()
+		if err != nil {
+			fail(err)
+		}
+		start()
+		if _, err := c.Decode(bytes.NewReader(data)); err != nil {
+			fail(err)
+		}
+	case "decprog12":
+		data, err := ProgRSSFile.Read()
 		if err != nil {
 			fail(err)
 		}

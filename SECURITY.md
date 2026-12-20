@@ -22,8 +22,8 @@ A report helps most with:
 
 - the version or commit, the Go version, and `GOOS`/`GOARCH`;
 - on amd64, the CPU, or the kernel level that fails: the tests can force
-  one with `JPEG_TURBO_LEVEL=go|sse41|avx2|avx512 go test ./jpeg`; and
-  whether `-tags purego` behaves the same;
+  one with `JPEG_TURBO_LEVEL=go|sse41|avx2|avx512 go test
+  ./internal/jpeg`; and whether `-tags purego` behaves the same;
 - the input, or the code that makes it, and what happens: the crash
   output, the time or memory used, or how the result differs from
   `image/jpeg`'s.

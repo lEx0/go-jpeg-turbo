@@ -1,8 +1,15 @@
 Copyright (c) 2026 Amangeldy Kadyl. MIT License (see LICENSE).
 
-The jpeg package is derived from the Go standard library's image/jpeg
-(Go 1.27), and internal/imageutil and internal/dct contain code copied from
-it. Source files carrying the "Copyright ... The Go Authors" header are
+The jpeg and internal/jpeg packages are derived from the Go standard
+library's image/jpeg (Go 1.27), and internal/imageutil and internal/dct
+contain code copied from it. So do files of the extended API that carry
+this project's MIT header: the x_*.go files of internal/jpeg, which fork
+and adapt functions of its decoder and encoder (among them x_output.go,
+x_bands.go, x_prog_kern.go, x_decoder.go, x_enc.go, and
+x_enc_strip_gen.go, which _tools/genstrip generates from the encoder),
+and internal/encref, which uses image/jpeg's bit writer and block
+coder. Source files carrying the
+"Copyright ... The Go Authors" header, and that code in the others, are
 distributed under the following license:
 
 Copyright 2009 The Go Authors.
@@ -32,3 +39,142 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+internal/workers, internal/bufpool and internal/ctxio are adapted from
+go-webp v2.1.0 (https://github.com/kolesa-team/go-webp), Copyright (c) 2019
+Amangeldy Kadyl, MIT License; the adapted files keep its license header.
+xSpare in internal/jpeg/x_padding.go is go-webp's spare (decoder/into.go),
+and the API of package jpegdec follows go-webp's decoder.
+
+internal/ljref/gen.go is a Go translation of jpeg_gen_optimal_table and of
+the table checks of jpeg_make_c_derived_tbl from libjpeg-turbo 3.2.0
+(src/jchuff.c); its header lists the changes from the C code.
+internal/jpeg/x_enc_huffgen.go computes what jpeg_gen_optimal_table
+computes, with the C code's Annex K.2 procedure but another algorithm for
+the merge; its header lists the changes from the C code. The original file
+carries:
+
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1991-1997, Thomas G. Lane.
+   Lossless JPEG Modifications:
+   Copyright (C) 1999, Ken Murchison.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2009-2011, 2014-2016, 2018-2026, D. R. Commander.
+   Copyright (C) 2015, Matthieu Darbois.
+   Copyright (C) 2018, Matthias Räncker.
+   Copyright (C) 2020, Arm Limited.
+   Copyright (C) 2022, Felix Hanau.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+internal/jpeg/x_enc_prog.go and internal/jpeg/x_enc_markers.go write what
+libjpeg-turbo 3.2.0 writes for jpegtran -progressive: the scan script of
+jpeg_simple_progression (src/jcparam.c), the progressive Huffman coders
+(src/jcphuff.c), the dummy blocks of the interleaved scans (src/jctrans.c)
+and the marker segments of the scans (src/jcmarker.c), reimplemented in Go;
+the header of x_enc_prog.go lists the changes from the C code. The
+original files carry:
+
+   jcphuff.c
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1995-1997, Thomas G. Lane.
+   Lossless JPEG Modifications:
+   Copyright (C) 1999, Ken Murchison.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2011, 2015, 2018, 2021-2022, 2024-2025, D. R. Commander.
+   Copyright (C) 2016, 2018, 2022, Matthieu Darbois.
+   Copyright (C) 2020, Arm Limited.
+   Copyright (C) 2021, Alex Richardson.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+   jctrans.c
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1995-1998, Thomas G. Lane.
+   Modified 2000-2009 by Guido Vollbeding.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2020, 2022, D. R. Commander.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+   jcparam.c
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1991-1998, Thomas G. Lane.
+   Modified 2003-2008 by Guido Vollbeding.
+   Lossless JPEG Modifications:
+   Copyright (C) 1999, Ken Murchison.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2009-2011, 2018, 2023-2024, D. R. Commander.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+   jcmarker.c
+   This file was part of the Independent JPEG Group's software:
+   Copyright (C) 1991-1998, Thomas G. Lane.
+   Modified 2003-2010 by Guido Vollbeding.
+   Lossless JPEG Modifications:
+   Copyright (C) 1999, Ken Murchison.
+   libjpeg-turbo Modifications:
+   Copyright (C) 2010, 2022, D. R. Commander.
+   For conditions of distribution and use, see the accompanying README.ijg
+   file.
+
+x_enc_huffgen.go, x_enc_prog.go and x_enc_markers.go are linked into the
+programs that import package jpegenc, whose Options.Progressive runs them,
+and into none that imports only package jpeg (make gates checks that no
+extended code is). Under condition (2) below, the documentation of such a
+program distributed as executable code only must state that "this software
+is based in part on the work of the Independent JPEG Group":
+
+This software is based in part on the work of the Independent JPEG Group.
+
+That code is distributed under the IJG License. libjpeg-turbo's LICENSE.md
+applies it to "the libjpeg API library and associated programs, including
+any code inherited from libjpeg and any modifications to that code", which
+is all that the files above follow: libjpeg-turbo's other license, the
+Modified (3-clause) BSD License, covers the TurboJPEG API library and
+associated programs, libspng and the build/test system, which this module
+neither uses nor follows. README.ijg, libjpeg-turbo 3.2.0's copy of the
+IJG README, is included unaltered in the root of this repository. The
+"In legalese" part of its LEGAL ISSUES section reads:
+
+The authors make NO WARRANTY or representation, either express or implied,
+with respect to this software, its quality, accuracy, merchantability, or
+fitness for a particular purpose.  This software is provided "AS IS", and you,
+its user, assume the entire risk as to its quality and accuracy.
+
+This software is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+All Rights Reserved except as specified below.
+
+Permission is hereby granted to use, copy, modify, and distribute this
+software (or portions thereof) for any purpose, without fee, subject to these
+conditions:
+(1) If any part of the source code for this software is distributed, then this
+README file must be included, with this copyright and no-warranty notice
+unaltered; and any additions, deletions, or changes to the original files
+must be clearly indicated in accompanying documentation.
+(2) If only executable code is distributed, then the accompanying
+documentation must state that "this software is based in part on the work of
+the Independent JPEG Group".
+(3) Permission for use of this software is granted only if the user accepts
+full responsibility for any undesirable consequences; the authors accept
+NO LIABILITY for damages of any kind.
+
+These conditions apply to any software derived from or based on the IJG code,
+not just to the unmodified library.  If you use our work, you ought to
+acknowledge us.
+
+Permission is NOT granted for the use of any IJG author's name or company name
+in advertising or publicity relating to this software or products derived from
+it.  This software may be referred to only as "the Independent JPEG Group's
+software".
+
+We specifically permit and encourage the use of this software as the basis of
+commercial products, provided that all warranty or liability claims are
+assumed by the product vendor.
+
+README.ijg, the IJG License text above and the LICENSE.md text quoted
+above are libjpeg-turbo 3.2.0's, as Homebrew's jpeg-turbo 3.2.0 package
+installs them (share/doc/libjpeg-turbo/README.ijg and LICENSE.md): the
+README.ijg of this repository is a byte-for-byte copy of the installed one,
+and the IJG License text above an unaltered excerpt of it.

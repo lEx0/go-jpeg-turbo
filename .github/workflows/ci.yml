@@ -46,29 +46,26 @@ defaults:
 # Where the tests run in full and where with -short (fewer inputs in the
 # compatibility sweeps, a dozen alpha values instead of 256 in the
 # exhaustive NRGBA conversion tests, no TestGenerated), and the job
-# timeouts, come from the first run on GitHub (run 45177341901). Whole
-# jobs, including checkout and setup:
+# timeouts, come from the first run with the extended API (jpegdec,
+# jpegenc) on GitHub (run 50590814181, pull request #6). Whole jobs,
+# including checkout and setup:
 #
-#   test, ubuntu-latest      12.5 min  AMD EPYC 7763, AVX2 (Test 407 s,
-#                                      purego 307 s); 9.5 min on a Xeon
-#                                      6975P-C with AVX-512 and coverage
-#   test, ubuntu-24.04-arm    8 min    (Test 215 s, purego 229 s)
-#   test, macos-latest        2.5 min  -short
-#   levels                   11.5 min  four levels on an EPYC 9V74 (AVX-512)
-#   race                     12.5 min  amd64; 10.5 min on arm64
-#   ports                     2.5 min
+#   test, ubuntu-latest      18-19 min (Test 559-585 s, purego
+#                                      480-514 s)
+#   test, ubuntu-24.04-arm   15-16 min (Test 427-452 s, purego
+#                                      458-486 s)
+#   test, macos-latest        4.5 min  -short
+#   levels                   31 min    four levels on a Xeon Platinum
+#                                      8573C (AVX-512), 449-473 s each
+#   race                     21 min    amd64 (554 s, purego 711 s);
+#                                      23 min on arm64 (595 s, 783 s)
+#   ports                     5 min
+#   coverage                  3 min    go test 147 s, without a cache
 #
 # Each timeout is about three times the slowest of these, because the
 # runners' CPUs differ from run to run. go test's own -timeout (10
 # minutes by default) is set below each job's, so that a hung test fails
 # with its goroutine dump instead of the job being cancelled.
-#
-# The coverage job came later and has not been timed on its own. Its
-# go test step used to be a step of the stable ubuntu-latest test leg
-# (the 9.5 minutes above include it), where it took 37 to 53 s in the
-# first five runs, on four different CPUs, with that job's build cache.
-# On its own the job has no cache and also builds the standard library,
-# so its timeout leaves more room than three times that.
 
 jobs:
   test:
@@ -103,7 +100,7 @@ jobs:
           - os: macos-latest
             testflags: -short
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     # testflags reaches the test steps through the environment, not as
     # ${{ }} in their scripts: an expression in a script is pasted into the
     # shell code before bash parses it, the way code gets injected into
@@ -151,13 +148,14 @@ jobs:
         run: go build ./...
       # The library part of make vet: the default and purego builds, the
       # assembly of both architectures (asmdecl) whatever the runner is,
-      # the examples and _tools/gencorpus, which ./... skips (see "Run
-      # examples"), and levels.go, which make levels runs and whose
-      # ignore tag keeps it out of ./... (a file needs a go vet of its
-      # own). The benchmark module has its own step below.
+      # the examples, _tools/gencorpus, _tools/progoracle, _tools/gates and
+      # _tools/genstrip, which ./... skips (see "Run examples"), and
+      # levels.go, which make levels runs and whose ignore tag keeps it out
+      # of ./... (a file needs a go vet of its own). The benchmark module
+      # has its own step below.
       - name: Vet
         run: |
-          go vet ./... ./_examples/decode ./_examples/encode ./_examples/batch ./_tools/gencorpus
+          go vet ./... ./_examples/decode ./_examples/encode ./_examples/batch ./_tools/gencorpus ./_tools/progoracle ./_tools/gates ./_tools/genstrip
           go vet internal/cpuinfo/levels.go
           go vet -tags purego ./...
           GOARCH=amd64 go vet ./...
@@ -177,16 +175,19 @@ jobs:
       # benchmarks/ is a separate module, which ./... does not reach. It
       # imports internal/cpuinfo, internal/dct and internal/ycc, so it
       # breaks when those change. Its TestSameAsStd compares this package
-      # with image/jpeg on the benchmark workloads; -short leaves out the
-      # 12 MP ones, which would generate 50 MB of inputs first.
+      # with image/jpeg on the benchmark workloads, the committed
+      # progressive inputs (benchmarks/data/prog) included; -short leaves
+      # out the 12 MP ones, which would generate 50 MB of inputs first (the
+      # progressive ones need benchmarks/gen.sh, jpegtran and cjpeg, and
+      # are skipped without them).
       - name: Vet and test the benchmark module
         working-directory: benchmarks
         run: |
           go vet ./...
           go vet -tags purego ./...
           go test -short ./...
-      # The guard-page tests (internal/dct, internal/ycc, jpeg) need mmap
-      # and mprotect and are built on Linux and macOS only.
+      # The guard-page tests (internal/dct, internal/ycc, internal/jpeg)
+      # need mmap and mprotect and are built on Linux and macOS only.
       - name: Test
         run: |
           # shellcheck disable=SC2086 # split into flags
@@ -384,9 +385,9 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   levels:
-    # go test ./jpeg once per JPEG_TURBO_LEVEL the runner supports (make
-    # levels): the comparisons with image/jpeg through each level's
-    # kernels, which the test job runs at the highest level only
+    # go test ./internal/jpeg once per JPEG_TURBO_LEVEL the runner
+    # supports (make levels): the comparisons with image/jpeg through each
+    # level's kernels, which the test job runs at the highest level only
     # (internal/dct and internal/ycc test every level themselves). Levels
     # the CPU lacks are not run, and the tests that need one skip. The
     # CPU differs from run to run, and the job logs it: GitHub's amd64
@@ -398,7 +399,7 @@ jobs:
     # can pass a pull request that ran on an AVX2-only CPU.
     name: SIMD levels (ubuntu-latest)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -411,7 +412,7 @@ jobs:
         run: |
           grep -m1 'model name' /proc/cpuinfo
           go test -v -run TestLevelsConsistent ./internal/cpuinfo
-      - name: Test ./jpeg at every level
+      - name: Test ./internal/jpeg at every level
         run: make levels
 
   race:
@@ -423,8 +424,10 @@ jobs:
         # the runners' C toolchain provides.
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    # Nearly all of the time is the jpeg tests on one thread.
-    timeout-minutes: 40
+    # Most of the time is the internal/jpeg tests, then jpegdec's (305 s
+    # and 101 s with -race -short on an M5 Pro, the purego step 417 s
+    # and 164 s).
+    timeout-minutes: 70
     env:
       CGO_ENABLED: "1"
     steps:
@@ -439,15 +442,16 @@ jobs:
       # slower and gains little from their full size (the codec runs on
       # the calling goroutine; TestEncConcurrent, TestConcurrent and
       # TestReentrant cover concurrent and re-entrant use).
-      # The jpeg tests imply -short under -race anyway (raceShort), and
-      # internal/ycc converts a sample of its exhaustive inputs.
+      # The internal/jpeg tests imply -short under -race anyway
+      # (raceShort), and internal/ycc converts a sample of its exhaustive
+      # inputs.
       - name: Test with the race detector
-        run: go test -race -short -timeout 30m ./...
+        run: go test -race -short -timeout 40m ./...
       # Memory accesses made by assembly are invisible to the race
       # detector: also race-check the portable kernels, which read and
       # write the same buffers.
       - name: Test with the race detector (-tags purego)
-        run: go test -race -short -timeout 30m -tags purego ./...
+        run: go test -race -short -timeout 40m -tags purego ./...
 
   ports:
     name: other architectures

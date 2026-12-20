@@ -3,8 +3,9 @@
 # same workloads (suite/suite.go); see the Benchmarks section of
 # ../README.md.
 #
-#   benchmarks/run.sh                                # everything (about 20 minutes)
+#   benchmarks/run.sh                                # everything but the progressive workloads (about 20 minutes)
 #   ROUNDS=3 RSS_ROUNDS=1 SAT=0 benchmarks/run.sh    # a quick look (about 5 minutes)
+#   PROG=1 benchmarks/run.sh                         # with the progressive decode workloads
 #   BUILDS="std turbo-sse41 turbo-avx2 turbo-avx512" benchmarks/run.sh    # amd64 levels (25 minutes)
 #   PIN=2 benchmarks/run.sh                          # Linux: single calls on CPU 2
 #
@@ -29,6 +30,11 @@
 #               calls at a time), 0 skips them
 #   SATTIME     -test.benchtime of each saturation benchmark (default 2s)
 #   RSS_ROUNDS  peak-memory rounds (default 5; 0 skips them)
+#   PROG        1 also runs the progressive decode workloads
+#               (BenchmarkDecodeProgressive, suite/progressive.go) and
+#               their peak-memory run, after gen.sh has made their 12 MP
+#               inputs, which needs libjpeg-turbo's jpegtran and cjpeg;
+#               0 (default) leaves them out, as in the README's tables
 #   PIN         Linux: a CPU list for taskset -c that the single-call
 #               benchmarks and the peak-memory runs are confined to (PIN=2:
 #               one CPU, so GOMAXPROCS is 1 and the garbage collector shares
@@ -40,7 +46,7 @@
 # Before measuring, every build of this repository must give the same
 # results as image/jpeg on all the workloads (TestSameAsStd), and the 12 MP
 # inputs are generated into benchmarks/data/ unless they are there
-# (suite/data.go).
+# (suite/data.go; with PROG=1 also gen.sh's).
 #
 # Results: $OUT/benchstat.txt (medians, and the differences from the first
 # build), $OUT/benchstat-saturation.txt, $OUT/rss.txt (peak resident memory,
@@ -59,6 +65,7 @@ BENCHTIME=${BENCHTIME:-1s}
 SAT=${SAT:-1}
 SATTIME=${SATTIME:-2s}
 RSS_ROUNDS=${RSS_ROUNDS:-5}
+PROG=${PROG:-0}
 PIN=${PIN:-}
 OUT=${OUT:-out}
 mkdir -p "$OUT/bin" "$OUT/raw"
@@ -144,12 +151,18 @@ pinned() {
 		fi
 		echo "repository: $rev"
 	fi
-	echo "builds: $BUILDS; rounds: $ROUNDS; benchtime: $BENCHTIME; saturation: $SAT ($SATTIME); rss rounds: $RSS_ROUNDS; pin: ${PIN:-none}"
+	echo "builds: $BUILDS; rounds: $ROUNDS; benchtime: $BENCHTIME; saturation: $SAT ($SATTIME); rss rounds: $RSS_ROUNDS; progressive: $PROG; pin: ${PIN:-none}"
 	echo "load at start: $(load)"
 } >"$OUT/env.txt"
 
 echo "building..."
 for b in $BUILDS; do
+	# Registration point of the extended API's adapters: jpegdec (track 1A
+	# of docs/extended-api.md) and jpegenc (track 3A) add their builds
+	# here, an adapter package like ./turbo each (see suite/suite.go), with
+	# a build per configuration that the tables compare (serial, buffer
+	# reuse, threads, and so on; §14), and in level() above if they take a
+	# JPEG_TURBO_LEVEL. They do not exist before those tracks.
 	case $b in
 	std) dir=./std tags= ;;
 	turbo-purego) dir=./turbo tags=purego ;;
@@ -171,6 +184,10 @@ done
 echo "generating the 12 MP inputs..."
 set -- $BUILDS
 "$BIN/rss-$1" -mode gen | sed 's/^/data: /' >>"$OUT/env.txt"
+if [ "$PROG" = 1 ]; then
+	echo "libjpeg-turbo: $(jpegtran -version 2>&1 | head -1)" >>"$OUT/env.txt"
+	./gen.sh | sed 's/^/data: /' >>"$OUT/env.txt"
+fi
 cat "$OUT/env.txt"
 
 for b in $BUILDS; do
@@ -182,6 +199,10 @@ for b in $BUILDS; do
 	fi
 done
 
+BENCH='^Benchmark(Decode|DecodeConfig|Encode)$'
+if [ "$PROG" = 1 ]; then
+	BENCH='^Benchmark(Decode|DecodeConfig|DecodeProgressive|Encode)$'
+fi
 if [ "$ROUNDS" -gt 0 ]; then
 	set -- $BUILDS
 	n=$#
@@ -191,7 +212,7 @@ if [ "$ROUNDS" -gt 0 ]; then
 			i=$(((k + r) % n + 1))
 			b=${!i}
 			echo "round $r/$ROUNDS $b (load $(load))"
-			pinned "$b" "$BIN/$b.test" -test.run '^$' -test.bench '^Benchmark(Decode|DecodeConfig|Encode)$' \
+			pinned "$b" "$BIN/$b.test" -test.run '^$' -test.bench "$BENCH" \
 				-test.benchtime "$BENCHTIME" -test.benchmem -test.count 1 -test.timeout 0 >>"$RAW/$b.txt"
 			if [ "$SAT" = 1 ]; then
 				run "$b" "$BIN/$b.test" -test.run '^$' -test.bench '^BenchmarkSat' \
@@ -214,6 +235,9 @@ fi
 
 if [ "$RSS_ROUNDS" -gt 0 ]; then
 	WORKLOADS="Decode/img=420q90_4000x3000 Encode/img=RGBA_4000x3000/q=90"
+	if [ "$PROG" = 1 ]; then
+		WORKLOADS="$WORKLOADS DecodeProgressive/img=420q90prog_4000x3000"
+	fi
 	: >"$RAW/rss.log"
 	rss() {
 		local b=$1 w=$2 line
@@ -226,6 +250,9 @@ if [ "$RSS_ROUNDS" -gt 0 ]; then
 			echo "rss round $r/$RSS_ROUNDS $b (load $(load))"
 			rss "$b" Decode/img=420q90_4000x3000 "$BIN/rss-$b" -mode dec12
 			rss "$b" Encode/img=RGBA_4000x3000/q=90 "$BIN/rss-$b" -mode enc12 -q 90
+			if [ "$PROG" = 1 ]; then
+				rss "$b" DecodeProgressive/img=420q90prog_4000x3000 "$BIN/rss-$b" -mode decprog12
+			fi
 		done
 	done
 	# Medians (and ranges) per build and workload: the peak resident memory
@@ -251,10 +278,13 @@ if [ "$RSS_ROUNDS" -gt 0 ]; then
 	END {
 		flush()
 		nb = split(builds, B, " "); nw = split(works, W, " ")
+		# The workload column is 32 wide, or as wide as the longest name.
+		ww = 32
+		for (j = 1; j <= nw; j++) if (length(W[j]) > ww) ww = length(W[j])
 		for (j = 1; j <= nw; j++) for (i = 1; i <= nb; i++) {
 			k = B[i] SUBSEP W[j]
 			if (!((k SUBSEP "peak_mb") in med)) continue
-			printf "%-14s %-32s peak %7.1f MB (%.1f-%.1f)  before the call %6.1f MB  wall %7.1f ms  (%d runs)\n",
+			printf "%-14s %-" ww "s peak %7.1f MB (%.1f-%.1f)  before the call %6.1f MB  wall %7.1f ms  (%d runs)\n",
 				B[i], W[j], med[k SUBSEP "peak_mb"], lo[k SUBSEP "peak_mb"], hi[k SUBSEP "peak_mb"],
 				med[k SUBSEP "base_mb"], med[k SUBSEP "wall_ms"], cnt[k SUBSEP "peak_mb"]
 		}

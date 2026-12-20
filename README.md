@@ -29,9 +29,12 @@ tag](#assembly-and-the-purego-tag)).
   | Encode | 8.0–13.1x | 6.9–17.6x |
   | Decode and encode with `-tags purego` | 2.2–4.6x | 1.9–3.3x |
 
-- **Same API.** `Decode`, `DecodeConfig`, `Encode`, `Options`,
-  `DefaultQuality`, `FormatError`, `UnsupportedError` and `Reader`, with the
-  same signatures, and nothing else: no options, no goroutines of its own.
+- **Same API.** Package `jpeg` has `Decode`, `DecodeConfig`, `Encode`,
+  `Options`, `DefaultQuality`, `FormatError`, `UnsupportedError` and
+  `Reader`, with the same signatures, and nothing else: no options, no
+  goroutines of its own. Reusable memory, limits, contexts and helper
+  goroutines are in two separate packages, `jpegdec` and `jpegenc`, which
+  are experimental (see [Extended API](#extended-api-experimental)).
 - **Same results as `image/jpeg` of Go 1.27,** checked by the tests against
   the standard library: decoded images are `reflect.DeepEqual` to its own,
   including the plane padding past the image edge; `Encode` writes the same
@@ -268,11 +271,11 @@ go run -race ./_examples/batch -out ''         # race detector, nothing written
 [`_examples/batch`](_examples/batch/main.go) re-encodes every JPEG under a
 directory and groups the files `Decode` rejects by error message. On
 `testdata` (M5 Pro, `-out ''`; the time includes reading the files and
-varied from 19 to 41 ms between runs):
+varied from 20 to 39 ms between runs):
 
 ```
-1233 JPEG files under testdata, quality 80, workers 15
-re-encoded 1045: 24.9 megapixels, 5.2 MiB -> 4.0 MiB, in 30ms (823 megapixels/s)
+1241 JPEG files under testdata, quality 80, workers 15
+re-encoded 1053: 25.0 megapixels, 5.2 MiB -> 4.0 MiB, in 21ms (1207 megapixels/s)
 skipped 86: invalid JPEG format: missing 0xff00 sequence (testdata/corpus/photo16x16_141211_prog.jpeg, ...)
 skipped 1: invalid JPEG format: total sampling factors too large (testdata/corpus/photo33x31_441111_seqscans7.jpeg, ...)
 skipped 66: unsupported JPEG feature: luma/chroma subsampling ratio (testdata/corpus/photo16x16_311111_base.jpeg, ...)
@@ -345,23 +348,30 @@ None of these changes the decoded pixels or the encoded bytes, as long as
 - **Error types.** `jpeg.FormatError` and `jpeg.UnsupportedError` are
   distinct from `image/jpeg`'s types. The messages are the same, but a type
   assertion or `errors.As` against `image/jpeg`'s `FormatError` does not
-  match them.
+  match them. They are aliases of the types of the module's
+  `internal/jpeg`, which has the decoder and the encoder, so `reflect`
+  reports that package path for them; `%T` prints `jpeg.FormatError`.
 - **Two registrations.** If a program links both `image/jpeg` and this
   package, both register "jpeg", and `image.Decode` uses the first. Go
   initializes, at each step, the first package in import-path order whose
   imports are all initialized. For these two packages that puts this one
   (`github.com/...`) first: Go 1.27.0 binaries for Linux, macOS, Windows and
   FreeBSD on amd64 and arm64, and for linux/386, record that order, with
-  and without `-tags purego`. Only in its own tests, which import
-  `image/jpeg`, does `image/jpeg` come first. Call `jpeg.Decode` directly to
-  be independent of the order.
+  and without `-tags purego`. Call `jpeg.Decode` directly to be
+  independent of the order.
 - **Writers with their own `Flush` and `WriteByte`** that are not a
   `*bufio.Writer`: `image/jpeg` writes the compressed data to them one
   `WriteByte` call at a time, `Encode` with `Write` calls of up to 64 KiB.
 - **Panics while encoding.** If `At` or the writer panics, or a malformed
   image makes `Encode` panic, in the middle of the image, fewer bytes may
   have reached the writer, because the output is buffered in larger chunks.
-  The panic value is the same.
+  The panic value is the same, unless both would panic: `image/jpeg` hands
+  each 4096 bytes of output to the writer as soon as it has them, so a
+  writer that panics at its first `Write` stops it before it reads a bad
+  pixel past that point, where `Encode` reaches the pixel first and panics
+  with its value (a 256×256 `*image.NRGBA` whose `At` panics at (10, 200)
+  and a writer that always panics: `image/jpeg` panics with the writer's
+  value, `Encode` with `At`'s).
 - **`At` calls.** For image types without a fast path, `Encode` calls `At`
   once per pixel, in the order of `image/jpeg`'s first call for each pixel;
   `image/jpeg` calls it again for the edge pixels of partial blocks. So an
@@ -445,8 +455,9 @@ tests compare every error.
 
 ## Running on a server
 
-The package has no knobs of its own. What matters for a service, and the
-data behind it:
+Package `jpeg` has no knobs of its own (`jpegdec` and `jpegenc` have some:
+see [Extended API](#extended-api-experimental)). What matters for a
+service, and the data behind it:
 
 - **Concurrency.** `Decode`, `DecodeConfig` and `Encode` are safe for
   concurrent use. Each `Decode` and `DecodeConfig` call has a decoder of its
@@ -490,6 +501,117 @@ data behind it:
   looking for races on buffers shared with the codec (an image another
   goroutine changes during `Encode`), also test with `-race -tags purego`.
 
+## Extended API (experimental)
+
+Two more packages add what `image/jpeg`'s API has no room for, and keep its
+results. Importing them changes nothing in package `jpeg`, and a program
+that imports `jpeg` alone links none of their code (G5 of `make gates`).
+They are experimental until v0.3.0: their API may change in a minor
+release before then. The design, the contracts that tie them to package
+`jpeg` and the plan for what comes next are in
+[docs/extended-api.md](docs/extended-api.md).
+
+- [**`jpegdec`**](https://pkg.go.dev/github.com/lEx0/go-jpeg-turbo/jpegdec)
+  decodes as `jpeg.Decode` does: every image is `reflect.DeepEqual` to
+  `jpeg.Decode`'s, and every error has its type and text, except the errors
+  of the call itself (invalid options, a limit, a cancelled context, the
+  reader). A `Decoder` keeps its memory from one input to the next (`Reset`,
+  `ResetBytes`), so that a warm one decodes into its previous result
+  without allocating. `DecodeIntoNative` reuses the image types of
+  `jpeg.Decode`; `DecodeInto` and `DecodeIntoRGBA` write an `*image.NRGBA`
+  or `*image.RGBA` with the pixels that `draw.Draw` makes of `jpeg.Decode`'s
+  image. `GetFeatures` reads the headers, `Options.Limits` bound the pixels
+  and the memory of a decode of untrusted input, the `*Context` methods and
+  functions stop when their context is done, and `Options.UseThreads` lets
+  a decode borrow idle helper goroutines.
+- [**`jpegenc`**](https://pkg.go.dev/github.com/lEx0/go-jpeg-turbo/jpegenc)
+  encodes as `jpeg.Encode` does: nil or zero `Options` write
+  `jpeg.Encode`'s bytes. `Options.Subsampling` chooses 4:4:4, 4:2:2, 4:2:0
+  or 4:4:0, which `jpeg.Encode` does not let its callers choose (the file is
+  the one `image/jpeg`'s writer would write with those sampling factors,
+  checked against a reference encoder); `EncodeContext` stops when its
+  context is done, and an `Encoder` keeps an image and its options for
+  repeated encodes, also appended to a byte slice (`Append`).
+  `Options.Progressive` writes progressive files (below). Optimized Huffman
+  tables for sequential files, restart intervals and metadata are planned
+  and not there yet; `UseThreads` has no effect yet.
+
+**Progressive encoding** (`jpegenc.Options.Progressive`) writes the
+coefficients of the sequential encode as libjpeg-turbo 3.2.0's
+`jpegtran -copy none -progressive` writes them: from SOF2 to EOI the bytes
+are jpegtran's wherever jpegtran writes a file (it refuses sides above
+65500 pixels and stops on some adversarial images), the segments before
+SOF2 the sequential file's, and a decoder gives the same samples inside
+the bounds. The scan script is
+libjpeg's default, each scan with an optimal Huffman table. The encode
+holds the whole image's coefficients (2.1 to 6.4 bytes per pixel, pooled;
+`Options.MaxMemory` bounds them), builds the file in memory and writes it
+with one `Write`, on the calling goroutine. Its coders follow
+libjpeg-turbo's and are under the IJG License, whose terms apply to every
+program that imports `jpegenc` ([License](#license)).
+On the 960×1280 photo of `testdata`, against `jpeg.Encode` of the same
+image at the same quality (the sizes are exact; the times M5, medians of
+10 rotated rounds of `BenchmarkProgressive` in `jpegenc`, a warm `Encoder`
+writing to `io.Discard`, over four code placements):
+
+| 960×1280 | q50 | q75 | q90 | q100 |
+|---|---|---|---|---|
+| RGBA (4:2:0) | 114,884 B (−4.3%) | 176,084 B (−3.2%) | 313,040 B (−5.7%) | 635,807 B (−16.2%) |
+| Gray | 105,296 B (−3.8%) | 161,048 B (−3.3%) | 282,755 B (−6.0%) | 512,450 B (−18.6%) |
+
+| Encode (M5) | `jpeg.Encode` | Progressive | Ratio |
+|---|---|---|---|
+| RGBA q75 | 1.45–1.48 ms | 7.52–7.75 ms | 5.1–5.3x |
+| RGBA q90 | 1.85 ms | 11.5–11.8 ms | 6.2–6.4x |
+| 4:2:0 `*image.YCbCr` q75 | 1.19–1.23 ms | 7.36–7.43 ms | 6.0–6.2x |
+| Gray q75 | 0.91–0.92 ms | 6.70–6.73 ms | 7.3–7.4x |
+| RGBA q75, the 12 MP photo of `benchmarks` | 14.3–14.4 ms | 62.9–63.5 ms | 4.4x |
+
+Smaller is not guaranteed: against `jpegtran -optimize` of the same
+sequential file (optimal tables, no progression; its 18-byte JFIF segment
+left out), the progressive file is 8.9% larger at q1 for this photo and
+24% larger at q75 for its 150×103 top-left corner (RGBA, 4:2:0).
+
+What is faster so far, measured on the Apple M5 Pro (marked M5: benchstat
+of 10 rotated rounds, with builds that differ only in the placement of the
+code as the noise control; the commit messages of
+`internal/jpeg/x_prog_kern.go` and `x_bands.go` record the method and the
+numbers):
+
+- **Progressive scans,** without options: `jpegdec` decodes them with a
+  fork of the core's progressive scan loop. Over the nine files of the
+  progressive benchmark set (`benchmarks/data/prog` and the 12-megapixel
+  files of `benchmarks/gen.sh`), `Decode` of a `Decoder` took 8.5–8.9%
+  less time than with the core's scan loop and 11.1–12.0% less than
+  `jpeg.Decode` (geomean, at four code placements); over those and 11
+  more (the 150×103 progressive files of `testdata`, its 960×1280 one,
+  and `jpegtran -progressive` of its two 1920×2560 files), 7.4–7.7% and
+  12.8–13.3%. No file was slower than with `jpeg.Decode`: at worst 5.6%
+  faster (M5).
+- **The final pass of large progressive frames,** with `UseThreads`: in
+  bands on helper goroutines, 1.10–1.34x faster decodes of 1920×2560 and
+  12-megapixel progressive files at `GOMAXPROCS` 4 and 15 (M5; at
+  `GOMAXPROCS` 4, up to 3% of that may come from the order in which the
+  benchmark runs the two modes). Smaller frames, such as 960×1280, keep a
+  serial final pass. When every processor is already decoding,
+  `UseThreads` adds no throughput (M5): the helpers come from one budget
+  of `GOMAXPROCS`-1 shared by all calls, and a call never waits for one.
+
+With `UseThreads`, `DecodeInto` and `DecodeIntoRGBA` also convert the
+pixels of large frames in bands of rows on helpers; the results stay those
+of `draw.Draw`.
+
+**Not planned: decoding the scans of a progressive file in parallel.** A
+prototype that decoded each scan on its own goroutine, chained by block
+rows, was 2.3–2.5x faster than its serial path at `GOMAXPROCS` 4 on four
+files (M5; [docs/extended-api.md](docs/extended-api.md) §8.4). It will not
+be built: US patents US9936213B2 and US10313695B2 ("Parallel decode of a
+progressive JPEG bitstream", in force until 2033) claim parallel decoding
+of the scans of a progressive image, and the project does not take that
+risk (decided on 2026-12-20). `jpegdec` decodes the scans of a file in
+order on one goroutine; `UseThreads` speeds up only the final pass and the
+conversion.
+
 ## Assembly and the `purego` tag
 
 Three kernels run as assembly, written for the Go assembler (no cgo):
@@ -529,10 +651,11 @@ every build.
   `cpu.sse41=off` (portable Go).
 - **`JPEG_TURBO_LEVEL`** (`go`, `sse41`, `avx2`, `avx512`) is read only by
   the tests and benchmarks of this repository, never by the library. It
-  makes `go test ./jpeg` run every comparison with `image/jpeg` through the
-  kernels of one level; `make levels` runs the package tests once per level
-  the machine supports. A level above the CPU's stops the test binary at
-  start. On arm64 only `go` is accepted, and the NEON kernels still run.
+  makes `go test ./internal/jpeg` (the code that `jpeg` re-exports, and its
+  tests) run every comparison with `image/jpeg` through the kernels of one
+  level; `make levels` runs those tests once per level the machine
+  supports. A level above the CPU's stops the test binary at start. On
+  arm64 only `go` is accepted, and the NEON kernels still run.
 - **`-tags purego`** drops the assembly on arm64 and amd64; every other
   architecture always runs the portable code. That code is the reference
   functions rearranged for speed (the color conversion two pixels per 64-bit
@@ -578,7 +701,7 @@ architecture and CPU. The references are `image/jpeg`'s own transforms
   the end. Before measuring, run.sh checks that each build gives
   `image/jpeg`'s results on every workload (`TestSameAsStd`).
 - **AMD EPYC 8124P:** `BenchmarkCompatDecode` and `BenchmarkCompatEncode`
-  in [`jpeg/bench_compat_test.go`](jpeg/bench_compat_test.go), on the same
+  in [`internal/jpeg/bench_compat_test.go`](internal/jpeg/bench_compat_test.go), on the same
   files and encode inputs, without the 12-megapixel and `DecodeConfig`
   workloads. 8 runs per build, single thread: pinned to one CPU with
   `taskset -c 2`, `performance` frequency governor. Each SIMD level is the
@@ -686,15 +809,20 @@ output image; the encode raises it by 0.1–0.2 MB over its input.
 
 #### Allocations
 
-Per call, from the same runs (MB and KB are 10^6 and 10^3 bytes); the purego
-build allocates the same as NEON for decodes:
+Per call, from the same runs (MB and KB are 10^6 and 10^3 bytes), except
+this package's decode rows: they were measured again on 2026-12-16, after
+the decoder stopped converting two errors it tolerates into a new interface
+value on every return (`go test -run '^$' -bench '^BenchmarkDecode$'
+-benchmem -benchtime=20x ./turbo` in `benchmarks`; the bytes per call moved
+by 3 KB at most, the allocations dropped). The purego build allocates the
+same as NEON for decodes:
 
 | Per call | `image/jpeg` | this package |
 |---|---:|---:|
-| Decode 4:2:0 q75, 960×1280 | 1.86 MB, 7 allocs | 1.88 MB (+1.0%), 11 allocs |
-| Decode 4:4:4 q92, 960×1280, 23 KB of metadata | 3.70 MB, 196 allocs | 3.72 MB (+0.5%), 200 allocs |
-| Decode 4:2:0 q85, 960×1280, progressive | 9.23 MB, 14 allocs | 9.49 MB (+2.8%), 21 allocs |
-| Decode 4:2:0 q90, 4000×3000 (12 MP) | 18.07 MB, 6 allocs | 18.09 MB (+0.1%), 10 allocs |
+| Decode 4:2:0 q75, 960×1280 | 1.86 MB, 7 allocs | 1.88 MB (+1.0%), 9 allocs |
+| Decode 4:4:4 q92, 960×1280, 23 KB of metadata | 3.70 MB, 196 allocs | 3.72 MB (+0.4%), 9 allocs |
+| Decode 4:2:0 q85, 960×1280, progressive | 9.23 MB, 14 allocs | 9.49 MB (+2.8%), 15 allocs |
+| Decode 4:2:0 q90, 4000×3000 (12 MP) | 18.07 MB, 6 allocs | 18.09 MB (+0.1%), 9 allocs |
 | `DecodeConfig` of the 4:4:4 photo | 13.6 KB, 2 allocs | 16.4 KB (+20.7%), 2 allocs |
 | Encode `*image.RGBA` q75 | 4.55 KB, 8 allocs | 137 B, 1 alloc |
 | Encode `*image.NRGBA` q75 | 4.92 MB, 1,228,808 allocs | 148 B, 1 alloc |
@@ -741,16 +869,16 @@ purego run's MP/s by that column (within the purego run, against its own
 `image/jpeg`, the logo is 3.4x; every other row is the same either way).
 Every other `GOAMD64=v1` run measured `image/jpeg` again, within 2% of these
 values. `JPEG_TURBO_LEVEL=go` (the portable kernels in the default build)
-runs within 2% of `-tags purego`. Decodes make as many allocations as on
-the M5 Pro, and their bytes per call differ by at most 100. The encodes
-write into a `bytes.Buffer` that each benchmark reuses, so there is no
-counting writer to allocate: this package makes no allocation per call,
-and `image/jpeg` 5–7 (1,228,807 and 4.9–5.0 MB for the `*image.NRGBA`).
-The other bytes per call that benchstat reports for the encodes, 1.1–3.9 KB
-for this package at the AVX-512 level (up to 17 KB at level go and with
-`-tags purego`, which run fewer iterations) and 12–36 KB for `image/jpeg`,
-mostly come from the buffer growing during the first iterations, spread
-over the run. There are no
+runs within 2% of `-tags purego`. Decodes made as many allocations as the M5
+Pro's run of the same code (before the change above), and their bytes per
+call differ by at most 100. The encodes write into a `bytes.Buffer` that
+each benchmark reuses, so there is no counting writer to allocate: this
+package makes no allocation per call, and `image/jpeg` 5–7 (1,228,807 and
+4.9–5.0 MB for the `*image.NRGBA`). The other bytes per call that benchstat
+reports for the encodes, 1.1–3.9 KB for this package at the AVX-512 level
+(up to 17 KB at level go and with `-tags purego`, which run fewer
+iterations) and 12–36 KB for `image/jpeg`, mostly come from the buffer
+growing during the first iterations, spread over the run. There are no
 saturation or peak-memory measurements for amd64.
 
 #### Building with GOAMD64=v3
@@ -823,6 +951,7 @@ go install golang.org/x/perf/cmd/benchstat@latest
 
 make bench-compare                                 # benchmarks/run.sh: the M5 Pro tables, about 20 minutes
 make bench-compare ROUNDS=3 RSS_ROUNDS=1 SAT=0     # a quick look, about 5 minutes
+PROG=1 make bench-compare                          # also the progressive decodes (needs jpegtran and cjpeg)
 BUILDS="std turbo-purego turbo-sse41 turbo-avx2 turbo-avx512" PIN=2 benchmarks/run.sh   # amd64 levels on one CPU (Linux)
 ```
 
@@ -835,6 +964,12 @@ The knobs are environment variables of run.sh, or make variables:
 - `ROUNDS` (10), `BENCHTIME` (1s), `SAT` (1; 0 skips the saturation
   benchmarks), `SATTIME` (2s), `RSS_ROUNDS` (5; 0 skips the peak-memory
   runs), `OUT` (`benchmarks/out`).
+- `PROG` (0): 1 adds the progressive decodes (`BenchmarkDecodeProgressive`,
+  [`benchmarks/suite/progressive.go`](benchmarks/suite/progressive.go)) and
+  their peak-memory run, which the tables above leave out. Their 12 MP
+  inputs are made by `benchmarks/gen.sh`, which run.sh calls and which needs
+  libjpeg-turbo's `jpegtran` and `cjpeg` in `PATH`; the 960×1280 ones are
+  committed in `benchmarks/data/prog`.
 - `PIN`: on Linux, a `taskset -c` CPU list for the single-call and
   peak-memory runs, as the EPYC tables were measured (set the frequency
   governor yourself; env.txt records it).
@@ -852,11 +987,14 @@ go test -run '^$' -bench '^BenchmarkEncode$/^img=RGBA$/' -benchmem -count 6 -tag
 go test -short ./...                 # TestSameAsStd, without the 12 MP workloads
 go run ./turbo/rss -mode gen         # make the 12 MP inputs first, as run.sh does
 go run ./turbo/rss -mode dec12       # one peak-memory measurement (or -mode enc12 -q 90)
+./gen.sh                             # the 12 MP progressive inputs (gen.sh commit remakes data/prog too)
+go test -run '^$' -bench '^BenchmarkDecodeProgressive$' -benchmem ./std ./turbo
+go run ./turbo/rss -mode decprog12   # one peak-memory measurement of a progressive decode
 cd ..
 
-make bench                           # BenchmarkCompatDecode and BenchmarkCompatEncode in ./jpeg
+make bench                           # BenchmarkCompatDecode and BenchmarkCompatEncode in ./internal/jpeg
 mkdir -p benchmarks/out
-go test -run '^$' -bench Compat -count 8 ./jpeg > benchmarks/out/compat.txt
+go test -run '^$' -bench Compat -count 8 ./internal/jpeg > benchmarks/out/compat.txt
 benchstat -col /impl benchmarks/out/compat.txt    # std against turbo
 JPEG_TURBO_LEVEL=sse41 make bench    # amd64: the kernels of one level
 go test -run '^$' -bench . ./internal/dct ./internal/ycc    # the kernels
@@ -870,24 +1008,34 @@ benchstat shows as `B/s` with binary prefixes (`84.63Mi` B/s is 88.7 MP/s).
 ```bash
 make test           # go test ./...: every test, in full
 make test-purego    # the same on the portable code (-tags purego)
-make race           # the race detector (the jpeg tests then run their -short sweeps)
-make levels         # go test ./jpeg once per SIMD level this machine supports
+make race           # the race detector (the internal/jpeg tests then run their -short sweeps)
+make levels         # go test ./internal/jpeg once per SIMD level this machine supports
+make rosetta        # Apple silicon: the amd64 tests under Rosetta 2 at go, sse41 and avx2 (internal, jpegdec, jpegenc; jpeg at the default level)
+make gates          # the drop-in gates of docs/extended-api.md §11 (not G2, G3) against GATESBASE
 make fuzz           # each fuzz target for FUZZTIME (default 60s)
 make vet            # go vet: default, purego, both assembly sets, the examples, the benchmarks
 make vet-ports      # go vet for linux/386, arm, riscv64, ppc64le, s390x, loong64, wasm, freebsd
 make cover          # coverage of the whole module (CI measures it with -short)
-go test -short ./...    # fewer inputs in the sweeps: about 15 s on the M5 Pro
+go test -short ./...    # fewer inputs in the sweeps: about 35 s on the M5 Pro
 ```
 
+The decoder and the encoder are in `internal/jpeg`, with their tests;
+`jpeg` re-exports their API (its error types are aliases of `internal/jpeg`'s)
+and registers the format with `image`. The extended decoder and encoder of
+`jpegdec` and `jpegenc` are the `x_*.go` files of `internal/jpeg`, which
+hook into the same code.
+
 `-short` keeps every kernel at every level but runs fewer inputs through the
-comparisons. With it the tests cover 98.2% of the module's statements on the
-M5 Pro (`go test -short -coverpkg=./...`; Go's coverage does not see inside
-the assembly). CI runs the same command on Linux amd64, where a different
-set of files is built (3092 statements against 7012 here), so its total
-differs: 96.4% in its first run on main. It fails when that total drops
-below 90%, and the report for main is at
-[lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/). The
-tests check:
+comparisons. With it the tests cover 98.8% of the module's 10851 statements
+on the M5 Pro (`go test -short -coverpkg=./...`, counted by go-test-coverage
+as in CI; Go's coverage does not see inside the assembly). CI runs the same
+command on Linux amd64, which builds the amd64 files of `internal/cpuinfo`,
+`internal/dct` and `internal/ycc` in place of the arm64 ones (10917
+statements, 98.6% under Rosetta 2 here), and the runner's CPU decides which
+Go code the dispatch runs, so its total can differ: 96.4% in its first run
+on main. It fails when that total drops below 90%, and the report for main
+is at [lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/).
+The tests check:
 
 - **The decoder against `image/jpeg`:** every file must give a `DeepEqual`
   image or the same error through several reader kinds (`bytes.Reader`,
@@ -925,6 +1073,20 @@ tests check:
   SIMD level between calls; the registration in a test binary that does
   not link `image/jpeg`
   ([`jpeg/internal/registertest`](jpeg/internal/registertest/register_test.go)).
+- **The extended API against package `jpeg`:** every image of `jpegdec`
+  against `jpeg.Decode`'s (`reflect.DeepEqual`, and `draw.Draw` of it for
+  `DecodeInto` and `DecodeIntoRGBA`) and every error, through every method
+  and package function, over the corpus, with destinations of every size
+  and dirty memory; a thread matrix (`UseThreads`, the thresholds of the
+  parallel stages at zero, helper budgets from none to 8, `GOMAXPROCS`
+  from 1 to all) whose test-only counters show which stages ran; a context
+  cancelled at each of its checks; the limits. `jpegenc` with zero options
+  against `jpeg.Encode`'s bytes, and with each subsampling against the
+  reference encoder of `internal/encref`; with `Progressive`, against the
+  progressive oracle (below), the file without `Progressive` (the segments
+  before SOF2, and the same samples from both decoders), with one `Write`
+  and none at any context check. The forked progressive scan loop against
+  the code it forks, scan by scan.
 - **The kernels** of `internal/dct` and `internal/ycc` at every level (see
   [Assembly](#assembly-and-the-purego-tag)), the benchmark workloads
   (`TestSameAsStd` in `benchmarks/turbo`), and `image/jpeg`'s own tests,
@@ -936,11 +1098,25 @@ tests check:
 decoder forced on), `FuzzCompatEncode` (image kind, size, quality and
 pixels), `FuzzLevelKernels` (whose inputs are shaped to reach the paths
 inside the assembly, which the fuzzer's coverage does not see) and
-`FuzzDecProgGen`, which turns the fuzzer's bytes into progressive streams.
-`make fuzz FUZZ=FuzzCompatDecode FUZZTIME=10m` runs one of them longer, and
-`JPEG_TURBO_LEVEL` selects the kernels. `FuzzEncStrict`, `FuzzEncLayout`,
-`FuzzDecode` (`image/jpeg`'s own) and `FuzzKernels` in `internal/ycc` run
-with `go test -fuzz`.
+`FuzzDecProgGen`, which turns the fuzzer's bytes into progressive streams,
+and the extended API's: `FuzzXProgGen` (the forked progressive scan loop
+against the core's), `FuzzXBands` (the final pass in bands), `FuzzEncoder`
+(the extended encoder against `jpeg.Encode` and the reference encoder),
+`FuzzStoreReplay` (the coefficient store of the progressive encoder,
+replayed against the sequential encode), `FuzzHuffGen` (the progressive
+encoder's Huffman tables against `internal/ljref`'s port of
+libjpeg-turbo's generator), `FuzzProgScript` (the progressive encoder's
+coders on filled and crafted stores with random scan scripts, against both
+decoders and `internal/ljref`), `jpegdec`'s `FuzzDecoder` (against
+`jpeg.Decode`) and `jpegenc`'s `FuzzEncoder` (against `jpeg.Encode` and
+the reference encoder, and with `Progressive` and `MaxMemory` against the
+same encode without them and both decoders; the extended encoder's
+`FuzzEncoder` checks its coefficient store and progressive encode too).
+`make fuzz FUZZ=FuzzCompatDecode FUZZTIME=10m` runs one of them longer
+(`FUZZ=jpegdec:FuzzDecoder` names one outside `internal/jpeg`), and
+`JPEG_TURBO_LEVEL` selects the kernels. `FuzzEncStrict`, `FuzzEncLayout`
+and `FuzzDecode` (`image/jpeg`'s own) in `internal/jpeg`, `FuzzKernels` in
+`internal/ycc` and `FuzzGen` in `internal/ljref` run with `go test -fuzz`.
 
 **The corpus.** The 1196 files of `testdata/corpus` are made by
 libjpeg-turbo's `cjpeg` and `jpegtran` from crops of the pictures in
@@ -953,6 +1129,25 @@ decode). `go run ./_tools/gencorpus` regenerates it, byte for byte with
 libjpeg-turbo 3.2.0. It needs both `cjpeg` and `jpegtran` in `PATH`, and it
 deletes `testdata/corpus` before it starts (`git checkout testdata/corpus`
 restores it).
+
+**The progressive oracle.** For the 717 cases of `internal/encoracle`,
+[`testdata/jpegenc/golden.txt`](testdata/jpegenc/golden.txt) pins the
+SHA-256 and length of the bytes from SOF2 to EOI that libjpeg-turbo 3.2's
+`jpegtran -copy none -progressive` writes for the sequential file
+(`jpeg.Encode`'s, or for 4:4:4, 4:2:2, 4:4:0, gray from colour and 4:2:0
+from gray `jpegenc`'s, checked against the reference encoder), which
+`jpegenc` with `Progressive` writes too
+([docs/extended-api.md](docs/extended-api.md)).
+`go run ./_tools/progoracle -jpegtran /path/to/jpegtran` regenerates it,
+and the debug files and `tables.txt` beside it, byte for byte; it refuses
+any other libjpeg-turbo release. CI never runs `jpegtran`: set
+`JPEGTURBO_JPEGTRAN=/path/to/jpegtran` to run the live tests of
+`internal/encoracle`, `internal/ljref`, `internal/jpeg` and `jpegenc` as
+well (they skip with any other release than 3.2.x); those of
+`internal/jpeg` hold the progressive encoder against
+`jpegtran -progressive` on about 1700 more images and against
+`jpegtran -scans` with random scan scripts, and `jpegenc`'s every source
+type and subsampling through every entry point.
 
 ### CI
 
@@ -977,8 +1172,8 @@ result stands in for kernels that the run's CPU did not execute.
   Coverage badge at the top and publish the HTML report of
   `go tool cover -html` at
   [lex0.github.io/go-jpeg-turbo](https://lex0.github.io/go-jpeg-turbo/).
-- **SIMD levels:** `make levels` on `ubuntu-latest`, the `jpeg` tests once
-  per level the runner's CPU supports.
+- **SIMD levels:** `make levels` on `ubuntu-latest`, the `internal/jpeg`
+  tests once per level the runner's CPU supports.
 - **race:** `go test -race -short`, default and `-tags purego` (the race
   detector does not see the assembly's memory accesses), on Linux amd64 and
   arm64.
@@ -1012,9 +1207,15 @@ instruction encodings, `TestGenerated` checks that those of `internal/dct`
 are what their generator writes (those of `internal/ycc` are written by
 hand), and `GOARCH=amd64 go vet` checks the arguments of every amd64 kernel
 against its Go declaration.
-Whole jobs took 9.5–12.5 minutes for the Linux amd64 test legs, 8 for Linux
-arm64, 2–2.5 for macOS, 3 for Windows, 11.5 for the levels, 12.5 and 10.5
-for race on amd64 and arm64, and 2.5 for the other architectures. The
+Whole jobs took 9.5–12.5 minutes in that run for the Linux amd64 test legs,
+8 for Linux arm64, 2–2.5 for macOS, 3 for Windows, 11.5 for the levels,
+12.5 and 10.5 for race on amd64 and arm64, and 2.5 for the other
+architectures. With the extended API
+([50590814181](https://github.com/lEx0/go-jpeg-turbo/actions/runs/50590814181),
+pull request #6) they take 18–19 minutes for the Linux amd64 test legs,
+15–16 for Linux arm64, 4.5 for macOS, 31 for the levels (all four on an
+Intel Xeon Platinum 8573C), 21 and 23 for race on amd64 and arm64, 5 for
+the other architectures and 3 for coverage. The
 guard-page tests need `mmap` and `mprotect` and run on Linux and macOS
 only.
 
@@ -1030,3 +1231,19 @@ MIT, see [LICENSE](LICENSE). The decoder and the encoder front end are
 derived from the Go standard library's `image/jpeg` (Go 1.27, BSD-style
 license), and `internal/dct` and `internal/imageutil` contain code copied
 from it and from `image/internal/imageutil`; see [NOTICE](NOTICE).
+
+The progressive encoder of `jpegenc` follows libjpeg-turbo 3.2.0:
+`internal/jpeg`'s `x_enc_huffgen.go`, `x_enc_prog.go` and
+`x_enc_markers.go` (after `src/jchuff.c`, `jcphuff.c`, `jctrans.c`,
+`jcparam.c` and `jcmarker.c`) are based in part on the work of the
+Independent JPEG Group and are under the IJG License (see NOTICE and
+[README.ijg](README.ijg)). Every program that imports `jpegenc` links
+them, whether or not it sets `Progressive`, and the documentation of such
+a program distributed as executable code only must state that "this
+software is based in part on the work of the Independent JPEG Group".
+Programs that import only `jpeg` or `jpegdec` link none of that code.
+`internal/ljref`, a test reference that no package of the library
+imports, translates part of libjpeg-turbo 3.2.0 (`src/jchuff.c`) under
+the same license. `internal/workers`,
+`internal/bufpool` and `internal/ctxio` are adapted from
+[go-webp](https://github.com/kolesa-team/go-webp) v2.1.0 (MIT).

@@ -23,6 +23,7 @@ package suite
 
 import (
 	"bytes"
+	"errors"
 	stdjpeg "image/jpeg"
 	"reflect"
 	"strconv"
@@ -30,12 +31,13 @@ import (
 )
 
 // Check compares c with the standard library on every workload of the
-// suite, as the jpeg package's tests do on many more inputs: the decoded
+// suite, as the codec's tests do on many more inputs: the decoded
 // images must be reflect.DeepEqual (plane padding included), DecodeConfig
 // must return the same config and Encode must write the same bytes.
 // run.sh runs it once per build before measuring, so that a broken or
 // misconfigured build fails instead of being timed. With -short it leaves
-// out the 12 MP workloads.
+// out the 12 MP workloads; the 12 MP progressive ones it skips until
+// gen.sh has made them.
 func Check(t *testing.T, c Codec) {
 	for _, f := range DecodeFiles {
 		t.Run("Decode/img="+f.Name, func(t *testing.T) {
@@ -46,28 +48,22 @@ func Check(t *testing.T, c Codec) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := stdjpeg.Decode(bytes.NewReader(data))
+			checkDecode(t, c, data)
+		})
+	}
+	for _, f := range ProgressiveFiles {
+		t.Run("DecodeProgressive/img="+f.Name, func(t *testing.T) {
+			if f.Generated && testing.Short() {
+				t.Skip("the 12 MP inputs in -short mode")
+			}
+			data, err := f.Read()
+			if errors.Is(err, errNotGenerated) {
+				t.Skip(err)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := c.Decode(bytes.NewReader(data))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("Decode: the image (%T) differs from image/jpeg's (%T)", got, want)
-			}
-			wantCfg, err := stdjpeg.DecodeConfig(bytes.NewReader(data))
-			if err != nil {
-				t.Fatal(err)
-			}
-			gotCfg, err := c.DecodeConfig(bytes.NewReader(data))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(gotCfg, wantCfg) {
-				t.Errorf("DecodeConfig = %+v, image/jpeg gives %+v", gotCfg, wantCfg)
-			}
+			checkDecode(t, c, data)
 		})
 	}
 	for _, name := range EncodeInputs {
@@ -92,5 +88,33 @@ func Check(t *testing.T, c Codec) {
 				}
 			})
 		}
+	}
+}
+
+// checkDecode compares c's Decode and DecodeConfig of the JPEG file data
+// with image/jpeg's.
+func checkDecode(t *testing.T, c Codec, data []byte) {
+	t.Helper()
+	want, err := stdjpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Decode: the image (%T) differs from image/jpeg's (%T)", got, want)
+	}
+	wantCfg, err := stdjpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCfg, err := c.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotCfg, wantCfg) {
+		t.Errorf("DecodeConfig = %+v, image/jpeg gives %+v", gotCfg, wantCfg)
 	}
 }
