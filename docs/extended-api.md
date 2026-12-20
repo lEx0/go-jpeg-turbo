@@ -569,7 +569,7 @@ Any record-pass error → serial run (§8.3 kernels), whose result is returned: 
 
 Output DeepEqual on all 6 files; `go test -race` clean at GOMAXPROCS 4. CPU: +29..+47% at GOMAXPROCS 4, +46..+61% at 8–15 (spinning). `jpeg.Decode` on the 960×1280 file takes about 4.43 ms, so "3.90 ms" is not today's figure. All six files are jpegtran default scripts with dimensions that are multiples of 16 (no edge padding), M5 only (P and E cores), no x86. The prototype ran one goroutine per scan with no budget, so its GOMAXPROCS N compares with N workers here (`Limit()` = N−1 helpers plus the caller). Ratios are those printed from unrounded times (pipe2.txt: p444 6.579/2.397 ms, printed 2.75x). Planning: 1.8–2.3x against `jpeg.Decode` at GOMAXPROCS ≥ 4, 1.3–1.6x at GOMAXPROCS 2. Ceiling: the luma AC chain (four serial scans; the final Y refine is about 30% of serial time at 12 MP) and memory bandwidth.
 
-**Patent note.** The research found US9936213B2 and US10313695B2 ("Parallel decode of a progressive JPEG bitstream"); its reading is that claim 1 needs a user-selected region of interest rendered at higher quality, which jpegdec does not do. That is not a legal conclusion (Q2). PD2 lives in `x_prog_record.go`/`x_prog_pipe.go` with its own knob and stubs, so dropping it touches neither D1–D3 nor the API.
+**Patent note.** PD2 was dropped on 2026-12-20 (§16, Decisions). The research found US9936213B2 and US10313695B2 ("Parallel decode of a progressive JPEG bitstream"); its reading is that claim 1 needs a user-selected region of interest rendered at higher quality, which jpegdec does not do. That is not a legal conclusion (Q2). PD2 lives in `x_prog_record.go`/`x_prog_pipe.go` with its own knob and stubs, so dropping it touches neither D1–D3 nor the API.
 
 **Kill criterion.** ≥ 1.3x on the 960×1280 progressive bench file at GOMAXPROCS 4 with CPU ≤ +60%, zero fallbacks on libjpeg and jpegenc files (G7), else drop.
 
@@ -760,7 +760,7 @@ func (x *extState) parallel(n int, cost time.Duration, item func(i int))   // x_
 | 1C Pipeline (sequential) | `x_pipe.go` | ring, `handOff`, zeroing experiment | 1–2 weeks | < 10% on M5 → drop |
 | 1D Bands | `x_bands.go` | parallel-for, D2 progressive final pass, conversion bands | 3–4 days | — |
 | PD1 Serial forks | `x_prog_kern.go`, `x_prog_fork_test.go` | D3a, D3b, D3c (D3a and D3c dropped in phase 1); C-D2; G6 | 1–1.5 weeks | each ≥ 3% geomean or dropped |
-| PD2 Scan pipeline (after 1A, 1D, PD1, and Q2) | `x_prog_record.go`, `x_prog_pipe.go` | record pass, workers, chains, parking waits, banded reconstruction, verify/rerun, chaos, G7 | 3–4 weeks + 1 week soak | ≥ 1.3x at GOMAXPROCS 4, CPU ≤ +60%, else drop |
+| PD2 Scan pipeline (after 1A, 1D, PD1, and Q2; dropped on 2026-12-20, §16) | `x_prog_record.go`, `x_prog_pipe.go` | record pass, workers, chains, parking waits, banded reconstruction, verify/rerun, chaos, G7 | 3–4 weeks + 1 week soak | ≥ 1.3x at GOMAXPROCS 4, CPU ≤ +60%, else drop |
 | 1E Calibration (after the others) | `benchmarks/**`, `x_knobs.go` defaults, `README.md` | M5 thresholds incl. progressive; amd64 legs if a box exists | 3–4 days | — |
 
 **Phase 2: packed kernels (2–3 weeks).** 2A colour kernels (`internal/ycc/dec_*`, `dispatch_dec.go`) and 2B fancy kernels (`internal/ycc/fancy_*`) can start after phase 0; 2C fused output, Gray, Fancy (`x_fused.go`, `x_gray.go`, `jpegdec/gray.go`, `jpegdec/options.go`) uses the Refs until kernels land; 2D exact padding (`x_padding.go`).
@@ -806,6 +806,7 @@ Oracles land before their implementations (0D before PE1; G6 and G7 in phase 0).
 The user accepted the recommendations of Q1–Q8 (Q1–Q6 and Q8 as written), with one change to Q7, and on 2026-12-17 the recommendation of Q9:
 - **Q7:** development and merges run on M5 plus Rosetta 2 (go, sse41, avx2) and CI until the code is stable and working; at the end the user provides an amd64 machine with AVX-512 and AMX for one day for the amd64 timings, AVX-512 execution and the final calibration. No other amd64 hardware is used in between.
 - **Q2:** D1–D3 and the encoder go ahead; PD2 starts only after the user has read the patent claims and cleared it.
+- **PD2 dropped (2026-12-20).** After reading the claims of US9936213B2 and US10313695B2 (both in force until 2033), the user decided not to build the scan pipeline at all. `jpegdec` decodes the scans of a file in order on one goroutine; the README says so. §8.4 and the PD2 rows of §15 stay as the record of the research; the stubs `x_prog_record.go` and `x_prog_pipe.go` always decline.
 - **Q9:** phase 0 is accepted with G2 waived for code placement, and every later performance claim uses the layout-noise control.
 - **Release:** phase 1 and PE1 ship in one pull request.
 - **Fuzzing for that pull request (2026-12-20):** each fuzz target that phase 1 or PE1 touched runs 30 minutes, not an hour: FuzzXProgGen, FuzzXBands, FuzzEncoder, FuzzStoreReplay, FuzzHuffGen and FuzzProgScript in internal/jpeg, FuzzDecoder in jpegdec and FuzzEncoder in jpegenc.

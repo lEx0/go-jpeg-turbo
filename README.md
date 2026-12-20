@@ -601,6 +601,17 @@ With `UseThreads`, `DecodeInto` and `DecodeIntoRGBA` also convert the
 pixels of large frames in bands of rows on helpers; the results stay those
 of `draw.Draw`.
 
+**Not planned: decoding the scans of a progressive file in parallel.** A
+prototype that decoded each scan on its own goroutine, chained by block
+rows, was 2.3–2.5x faster than its serial path at `GOMAXPROCS` 4 on four
+files (M5; [docs/extended-api.md](docs/extended-api.md) §8.4). It will not
+be built: US patents US9936213B2 and US10313695B2 ("Parallel decode of a
+progressive JPEG bitstream", in force until 2033) claim parallel decoding
+of the scans of a progressive image, and the project does not take that
+risk (decided on 2026-12-20). `jpegdec` decodes the scans of a file in
+order on one goroutine; `UseThreads` speeds up only the final pass and the
+conversion.
+
 ## Assembly and the `purego` tag
 
 Three kernels run as assembly, written for the Go assembler (no cgo):
