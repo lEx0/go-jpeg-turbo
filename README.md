@@ -1196,9 +1196,15 @@ instruction encodings, `TestGenerated` checks that those of `internal/dct`
 are what their generator writes (those of `internal/ycc` are written by
 hand), and `GOARCH=amd64 go vet` checks the arguments of every amd64 kernel
 against its Go declaration.
-Whole jobs took 9.5–12.5 minutes for the Linux amd64 test legs, 8 for Linux
-arm64, 2–2.5 for macOS, 3 for Windows, 11.5 for the levels, 12.5 and 10.5
-for race on amd64 and arm64, and 2.5 for the other architectures. The
+Whole jobs took 9.5–12.5 minutes in that run for the Linux amd64 test legs,
+8 for Linux arm64, 2–2.5 for macOS, 3 for Windows, 11.5 for the levels,
+12.5 and 10.5 for race on amd64 and arm64, and 2.5 for the other
+architectures. With the extended API
+([50590814181](https://github.com/lEx0/go-jpeg-turbo/actions/runs/50590814181),
+pull request #6) they take 18–19 minutes for the Linux amd64 test legs,
+15–16 for Linux arm64, 4.5 for macOS, 31 for the levels (all four on an
+Intel Xeon Platinum 8573C), 21 and 23 for race on amd64 and arm64, 5 for
+the other architectures and 3 for coverage. The
 guard-page tests need `mmap` and `mprotect` and run on Linux and macOS
 only.
 

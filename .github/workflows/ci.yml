@@ -46,34 +46,26 @@ defaults:
 # Where the tests run in full and where with -short (fewer inputs in the
 # compatibility sweeps, a dozen alpha values instead of 256 in the
 # exhaustive NRGBA conversion tests, no TestGenerated), and the job
-# timeouts, come from the first run on GitHub (run 45177341901). Whole
-# jobs, including checkout and setup:
+# timeouts, come from the first run with the extended API (jpegdec,
+# jpegenc) on GitHub (run 50590814181, pull request #6). Whole jobs,
+# including checkout and setup:
 #
-#   test, ubuntu-latest      12.5 min  AMD EPYC 7763, AVX2 (Test 407 s,
-#                                      purego 307 s); 9.5 min on a Xeon
-#                                      6975P-C with AVX-512 and coverage
-#   test, ubuntu-24.04-arm    8 min    (Test 215 s, purego 229 s)
-#   test, macos-latest        2.5 min  -short
-#   levels                   11.5 min  four levels on an EPYC 9V74 (AVX-512)
-#   race                     12.5 min  amd64; 10.5 min on arm64
-#   ports                     2.5 min
+#   test, ubuntu-latest      18-19 min (Test 559-585 s, purego
+#                                      480-514 s)
+#   test, ubuntu-24.04-arm   15-16 min (Test 427-452 s, purego
+#                                      458-486 s)
+#   test, macos-latest        4.5 min  -short
+#   levels                   31 min    four levels on a Xeon Platinum
+#                                      8573C (AVX-512), 449-473 s each
+#   race                     21 min    amd64 (554 s, purego 711 s);
+#                                      23 min on arm64 (595 s, 783 s)
+#   ports                     5 min
+#   coverage                  3 min    go test 147 s, without a cache
 #
 # Each timeout is about three times the slowest of these, because the
-# runners' CPUs differ from run to run. These times predate the extended
-# API (jpegdec, jpegenc), which about doubled the tests' times on an M5
-# Pro: internal/jpeg took 97 s in full before it and 182 s after, and
-# 169 s with -race -short before and 305 s after, plus 101 s for jpegdec
-# (417 s and 164 s with -tags purego). The jobs have not been timed on
-# GitHub since, so their timeouts may leave less than three times. go test's own -timeout (10
+# runners' CPUs differ from run to run. go test's own -timeout (10
 # minutes by default) is set below each job's, so that a hung test fails
 # with its goroutine dump instead of the job being cancelled.
-#
-# The coverage job came later and has not been timed on its own. Its
-# go test step used to be a step of the stable ubuntu-latest test leg
-# (the 9.5 minutes above include it), where it took 37 to 53 s in the
-# first five runs, on four different CPUs, with that job's build cache.
-# On its own the job has no cache and also builds the standard library,
-# so its timeout leaves more room than three times that.
 
 jobs:
   test:
@@ -108,7 +100,7 @@ jobs:
           - os: macos-latest
             testflags: -short
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     # testflags reaches the test steps through the environment, not as
     # ${{ }} in their scripts: an expression in a script is pasted into the
     # shell code before bash parses it, the way code gets injected into
@@ -407,7 +399,7 @@ jobs:
     # can pass a pull request that ran on an AVX2-only CPU.
     name: SIMD levels (ubuntu-latest)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -435,7 +427,7 @@ jobs:
     # Most of the time is the internal/jpeg tests, then jpegdec's (305 s
     # and 101 s with -race -short on an M5 Pro, the purego step 417 s
     # and 164 s).
-    timeout-minutes: 40
+    timeout-minutes: 70
     env:
       CGO_ENABLED: "1"
     steps:
@@ -454,12 +446,12 @@ jobs:
       # (raceShort), and internal/ycc converts a sample of its exhaustive
       # inputs.
       - name: Test with the race detector
-        run: go test -race -short -timeout 30m ./...
+        run: go test -race -short -timeout 40m ./...
       # Memory accesses made by assembly are invisible to the race
       # detector: also race-check the portable kernels, which read and
       # write the same buffers.
       - name: Test with the race detector (-tags purego)
-        run: go test -race -short -timeout 30m -tags purego ./...
+        run: go test -race -short -timeout 40m -tags purego ./...
 
   ports:
     name: other architectures
