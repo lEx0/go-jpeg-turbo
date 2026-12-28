@@ -332,7 +332,7 @@ jobs:
           mkdir _site
           go tool cover -html=coverage.txt -o _site/index.html
           sed -i 's|<title>[^<]*</title>|<title>go-jpeg-turbo test coverage</title>|' _site/index.html
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
       # The upload runs only with a CODECOV_TOKEN secret: main is a
