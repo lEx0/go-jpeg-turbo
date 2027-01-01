@@ -9,6 +9,6 @@ go 1.27
 
 require github.com/lEx0/go-jpeg-turbo v0.1.0
 
-require golang.org/x/sys v0.50.0 // indirect
+require golang.org/x/sys v0.51.0 // indirect
 
 replace github.com/lEx0/go-jpeg-turbo => ../
